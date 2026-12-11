@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hall Hub</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -30,6 +31,23 @@
   #status { font-weight: 700; white-space: nowrap; }
   #reply { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #music { white-space: nowrap; max-width: 35%; overflow: hidden; text-overflow: ellipsis; }
+  #wupdated { font-size: 2.8vh; margin-top: 1.5vh; opacity: .7; }
+  /* opened on a phone over the hotspot: one column, normal scrolling and cursor */
+  @media (orientation: portrait) {
+    html, body { overflow: auto; cursor: auto; }
+    .wrap { display: block; height: auto; min-height: 100%; padding: 6vw 5vw; }
+    .wrap > * { margin-bottom: 5vw; }
+    #clock { font-size: 22vw; }
+    #date { font-size: 6vw; }
+    .weather { margin-top: 5vw; }
+    #wnow { font-size: 13vw; }
+    #wdesc, #wtomorrow, #wupdated { font-size: 4.4vw; }
+    .card h2 { font-size: 5vw; }
+    #todo { font-size: 4.8vw; }
+    .muted { font-size: 4.2vw; }
+    .bar { flex-wrap: wrap; gap: 2vw 4vw; font-size: 4.2vw; }
+    #reply, #music { white-space: normal; max-width: none; }
+  }
 </style>
 </head>
 <body>
@@ -44,6 +62,7 @@
       <div id="wnow"></div>
       <div id="wdesc" class="muted">Loading weather…</div>
       <div id="wtomorrow"></div>
+      <div id="wupdated"></div>
     </div>
   </div>
   <div class="card">
@@ -78,6 +97,12 @@ async function refresh() {
       $("wnow").textContent = `${w.icon} ${w.temp}°C`;
       $("wdesc").textContent = `${w.text} in ${w.city} · ${w.min}° / ${w.max}°`;
       $("wtomorrow").textContent = `Tomorrow: ${w.tomorrow.icon} ${w.tomorrow.text}, ${w.tomorrow.min}° / ${w.tomorrow.max}°`;
+      const updated = new Date((w.updated || 0) * 1000);
+      $("wupdated").textContent = Date.now() - updated > 3 * 3600 * 1000
+        ? "Updated: " + updated.toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + " · no internet since"
+        : "";
+    } else {
+      $("wdesc").textContent = "No weather yet: it needs internet once";
     }
     const list = $("todo");
     list.replaceChildren();

@@ -32,6 +32,12 @@ REPLY_LANGUAGE = "hindi"
 # or "hi_IN-rohan-medium.onnx" (male; needs Piper 1.5+). After changing, re-run setup.sh
 HINDI_VOICE = "hi_IN-priyamvada-medium.onnx"
 
+# Hotspot: the laptop makes its own Wi-Fi, so your phone and Mac can reach it with no
+# home internet. setup.sh creates it; the password is in data/hotspot-password.txt
+HOTSPOT_NAME = "HallHub"
+# Let phones and Macs on the hotspot open the dashboard at http://hallhub.local:8000
+DASHBOARD_ON_NETWORK = True
+
 # Speech models (downloaded by setup.sh)
 VOICE = "en_US-lessac-medium.onnx"
 VOSK_MODEL = "vosk-model-small-en-in-0.4"

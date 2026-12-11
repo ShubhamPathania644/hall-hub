@@ -5,70 +5,130 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hall Hub</title>
 <style>
+  :root { --bg: #EEEDF4; --ink: #1D1F33; --muted: #6B6E85; --panel: #FFFFFF; --line: rgba(29, 31, 51, .12);
+          --shadow: 0 2.4vh 5vh rgba(48, 46, 92, .18), 0 .4vh 1.2vh rgba(48, 46, 92, .08); }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; background: #000; color: #fff; overflow: hidden; cursor: none;
+  html, body { height: 100%; overflow: hidden; color: var(--ink);
+               background: radial-gradient(120% 90% at 70% 0%, #F7F6FB 0%, var(--bg) 60%, #E6E4EF 100%);
                font-family: "DejaVu Sans", "Noto Sans Devanagari", "Noto Color Emoji", sans-serif; }
-  .slide { position: fixed; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity 2s; }
-  .slide.show { opacity: 1; }
-  .shade { position: fixed; inset: 0;
-           background: linear-gradient(90deg, rgba(0,0,0,.8) 0%, rgba(0,0,0,.35) 55%, rgba(0,0,0,.65) 100%); }
-  .wrap { position: relative; height: 100%; display: grid; grid-template-columns: 1fr 34%;
-          grid-template-rows: 1fr auto; gap: 3vh 3vw; padding: 5vh 4vw; }
-  #clock { font-size: 20vh; font-weight: 700; line-height: 1; }
-  #date { font-size: 5vh; margin-top: 1.5vh; }
-  .weather { margin-top: 6vh; }
-  #wnow { font-size: 10vh; font-weight: 700; }
-  #wdesc, #wtomorrow { font-size: 3.6vh; margin-top: 1vh; }
-  #wtomorrow { opacity: .8; }
-  .card { background: rgba(0,0,0,.6); border-radius: 2vh; padding: 3vh; align-self: start; }
-  .card h2 { font-size: 3.6vh; margin-bottom: 1.5vh; }
-  #todo { list-style: none; font-size: 3.4vh; }
-  #todo li { padding: 1.2vh 0; border-bottom: 1px solid rgba(255,255,255,.2); }
-  .muted { opacity: .7; font-size: 3vh; }
-  .bar { grid-column: 1 / -1; display: flex; gap: 3vw; align-items: center; font-size: 3.2vh;
-         background: rgba(0,0,0,.65); border-radius: 2vh; padding: 2vh 3vh; }
-  #mode { white-space: nowrap; opacity: .85; }
+  body.kiosk, body.kiosk * { cursor: none !important; }
+  button, input { font: inherit; color: inherit; }
+
+  .wrap { height: 100%; display: grid; grid-template-columns: 29% 1fr; grid-template-rows: minmax(0, 1fr) auto;
+          gap: 2.4vh 2.6vw; padding: 4vh 3vw 3vh; }
+
+  /* left: clock, weather, to-do */
+  .side { display: flex; flex-direction: column; gap: 2.4vh; min-height: 0; }
+  #clock { font-size: 13vh; font-weight: 700; line-height: 1; letter-spacing: -.02em; }
+  #date { font-size: 3.2vh; color: var(--muted); margin-top: 1vh; }
+  #wnow { font-size: 6.4vh; font-weight: 700; }
+  #wdesc { font-size: 2.6vh; margin-top: .6vh; }
+  #wtomorrow { font-size: 2.4vh; color: var(--muted); margin-top: .6vh; }
+  #wupdated { font-size: 2.1vh; color: var(--muted); margin-top: .8vh; }
+  .todo-card { flex: 1; min-height: 0; overflow: hidden; background: var(--panel); border-radius: 2.2vh;
+               padding: 2.4vh 2.6vh; box-shadow: var(--shadow); }
+  .todo-card h2 { font-size: 2.8vh; margin-bottom: 1vh; }
+  #todo { list-style: none; font-size: 2.8vh; }
+  #todo li { padding: 1vh 0; border-bottom: 1px solid var(--line); }
+  #todo li:last-child { border-bottom: 0; }
+  .muted { color: var(--muted); }
+
+  /* right: the gallery */
+  .gallery { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; }
+  .g-label { display: flex; align-items: center; gap: .8vh; font-size: 1.9vh; letter-spacing: .16em; color: var(--muted); }
+  .g-label svg { width: 2.2vh; height: 2.2vh; }
+  #gtitle { font-size: 4.6vh; font-weight: 700; margin: .8vh 0 1.4vh; max-width: 100%;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .g-controls { display: flex; align-items: center; gap: 1.6vh; }
+  .g-arrow { border: 0; background: none; color: var(--muted); font-size: 3vh; line-height: 1; padding: .2vh 1vh; cursor: pointer; }
+  .g-chip { display: flex; align-items: center; gap: .7vh; border: 1px solid var(--line); background: rgba(255, 255, 255, .65);
+            border-radius: 999px; padding: .6vh 1.6vh; font-size: 1.9vh; cursor: pointer; }
+  .g-stage { position: relative; flex: 1; width: 100%; min-height: 0; margin-top: 2.4vh; }
+  .g-card { position: absolute; left: 0; top: 50%; border-radius: 2.4vh; overflow: hidden; background: #DCDAE6;
+            box-shadow: var(--shadow); transform-origin: 100% 50%; will-change: transform, opacity;
+            transition: transform .9s cubic-bezier(.2, .7, .2, 1), opacity .9s ease; }
+  .g-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .g-progress { position: absolute; left: 7%; right: 7%; bottom: 7%; height: .5vh; border-radius: 1vh;
+                background: rgba(255, 255, 255, .45); opacity: 0; transition: opacity .4s; }
+  .g-card.front .g-progress { opacity: 1; }
+  .g-fill { height: 100%; border-radius: inherit; background: #fff; transform-origin: 0 50%; transform: scaleX(0);
+            transition: transform .25s linear; }
+  .g-dot { position: absolute; top: 50%; left: 0; width: 1.5vh; height: 1.5vh; margin: -.75vh 0 0 -.75vh; border-radius: 50%;
+           background: #fff; box-shadow: 0 .2vh .6vh rgba(0, 0, 0, .3); transition: left .25s linear; }
+  .g-empty { position: absolute; inset: 10% 15%; display: grid; place-items: center; text-align: center; padding: 4vh;
+             border: .3vh dashed var(--line); border-radius: 2.4vh; color: var(--muted); font-size: 2.6vh; line-height: 1.5; }
+
+  /* settings, opened from the Auto-looping button (phone or Mac) */
+  .g-set { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(29, 31, 51, .35); z-index: 100; }
+  .g-set[hidden] { display: none; }
+  .g-box { width: min(92vw, 520px); background: var(--panel); border-radius: 18px; padding: 24px; box-shadow: var(--shadow);
+           display: flex; flex-direction: column; gap: 14px; font-size: 16px; }
+  .g-box h3 { font-size: 20px; }
+  .g-box label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 14px; }
+  .g-box input { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 16px; background: #FAFAFD; }
+  .g-err { color: #B3261E; font-size: 14px; min-height: 1em; }
+  .g-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  .g-actions button { border: 0; border-radius: 10px; padding: 10px 18px; cursor: pointer; background: #E6E5EE; }
+  .g-actions button[type=submit] { background: var(--ink); color: #fff; }
+
+  /* bottom bar */
+  .bar { grid-column: 1 / -1; display: flex; gap: 2.6vw; align-items: center; font-size: 2.6vh; background: var(--panel);
+         border-radius: 999px; padding: 1.6vh 3vh; box-shadow: var(--shadow); min-width: 0; }
+  #mode { white-space: nowrap; color: var(--muted); }
   #status { font-weight: 700; white-space: nowrap; }
-  #reply { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #music { white-space: nowrap; max-width: 35%; overflow: hidden; text-overflow: ellipsis; }
-  #wupdated { font-size: 2.8vh; margin-top: 1.5vh; opacity: .7; }
-  /* opened on a phone over the hotspot: one column, normal scrolling and cursor */
+  #reply { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #music { white-space: nowrap; max-width: 35%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+
+  /* a phone held upright: gallery on top, the rest below, normal scrolling */
   @media (orientation: portrait) {
-    html, body { overflow: auto; cursor: auto; }
-    .wrap { display: block; height: auto; min-height: 100%; padding: 6vw 5vw; }
-    .wrap > * { margin-bottom: 5vw; }
-    #clock { font-size: 22vw; }
-    #date { font-size: 6vw; }
-    .weather { margin-top: 5vw; }
-    #wnow { font-size: 13vw; }
-    #wdesc, #wtomorrow, #wupdated { font-size: 4.4vw; }
-    .card h2 { font-size: 5vw; }
-    #todo { font-size: 4.8vw; }
-    .muted { font-size: 4.2vw; }
-    .bar { flex-wrap: wrap; gap: 2vw 4vw; font-size: 4.2vw; }
+    html, body { overflow: auto; }
+    .wrap { display: flex; flex-direction: column; height: auto; min-height: 100%; padding: 6vw 5vw; gap: 6vw; }
+    .gallery { order: -1; }
+    .g-stage { flex: none; height: 62vw; }
+    .g-label { font-size: 3.2vw; } .g-label svg { width: 3.6vw; height: 3.6vw; }
+    #gtitle { font-size: 7vw; } .g-chip { font-size: 3.4vw; padding: 1.2vw 3vw; } .g-arrow { font-size: 6vw; }
+    .g-empty { font-size: 4vw; }
+    #clock { font-size: 20vw; } #date { font-size: 5vw; }
+    #wnow { font-size: 11vw; } #wdesc, #wtomorrow, #wupdated { font-size: 4.2vw; }
+    .todo-card { flex: none; } .todo-card h2 { font-size: 5vw; } #todo { font-size: 4.6vw; }
+    .bar { flex-wrap: wrap; border-radius: 5vw; gap: 2vw 4vw; font-size: 4.2vw; padding: 4vw; }
     #reply, #music { white-space: normal; max-width: none; }
   }
 </style>
 </head>
 <body>
-<div class="slide" id="s0"></div>
-<div class="slide" id="s1"></div>
-<div class="shade"></div>
 <div class="wrap">
-  <div>
-    <div id="clock">--:--</div>
-    <div id="date"></div>
+  <div class="side">
+    <div>
+      <div id="clock">--:--</div>
+      <div id="date"></div>
+    </div>
     <div class="weather">
       <div id="wnow"></div>
       <div id="wdesc" class="muted">Loading weather…</div>
       <div id="wtomorrow"></div>
       <div id="wupdated"></div>
     </div>
+    <div class="todo-card">
+      <h2>📝 To-do</h2>
+      <ul id="todo"></ul>
+    </div>
   </div>
-  <div class="card">
-    <h2>📝 To-do</h2>
-    <ul id="todo"></ul>
-  </div>
+
+  <section class="gallery">
+    <div class="g-label">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M10 8.5v7l5.5-3.5z" fill="currentColor" stroke="none"/></svg>
+      GALLERY
+    </div>
+    <h1 id="gtitle">Photos</h1>
+    <div class="g-controls">
+      <button class="g-arrow" id="gprev" aria-label="Previous photo">‹</button>
+      <button class="g-chip" id="gchip" aria-label="Gallery settings">↻ <span id="gchiptext">Auto-looping · 10s</span></button>
+      <button class="g-arrow" id="gnext" aria-label="Next photo">›</button>
+    </div>
+    <div class="g-stage" id="gstage"></div>
+  </section>
+
   <div class="bar">
     <span id="mode"></span>
     <span id="status">Starting…</span>
@@ -76,8 +136,27 @@
     <span id="music"></span>
   </div>
 </div>
+
+<form class="g-set" id="gset" hidden>
+  <div class="g-box">
+    <h3>Gallery</h3>
+    <label>Photo folder on the laptop
+      <input id="gfolder" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="~/Pictures">
+    </label>
+    <label>Seconds per photo
+      <input id="gsec" type="number" min="3" max="3600" step="1" inputmode="numeric">
+    </label>
+    <p class="g-err" id="gerr"></p>
+    <div class="g-actions">
+      <button type="button" id="gcancel">Cancel</button>
+      <button type="submit">Save</button>
+    </div>
+  </div>
+</form>
+
 <script>
 const $ = id => document.getElementById(id);
+if (location.hostname === "127.0.0.1") document.body.classList.add("kiosk");   // the laptop's own screen
 
 function tick() {
   const now = new Date();
@@ -117,43 +196,166 @@ async function refresh() {
       li.textContent = item;
       list.append(li);
     }
+    if (s.gallery) {                       // changed from a phone: follow it here too
+      if (s.gallery.folder !== gal.folder) loadPhotos();
+      if (s.gallery.seconds !== gal.seconds) { gal.seconds = s.gallery.seconds; showChip(); }
+    }
   } catch (e) {
     $("status").textContent = "Hub not responding";
   }
 }
 
-const slides = [$("s0"), $("s1")];
-let photos = [], index = -1, front = 0, slideTimer = null;
+// ---------- gallery: stacked cards ----------
+// Slot 0 is the front card; 1-3 peek out behind it to the right, each smaller.
+// -1 is a card sliding away to the left, 4 is a card waiting hidden at the back.
+// Each slot: [shift right as a share of the card width, scale, opacity]
+const SLOTS = { "-1": [-0.35, 0.94, 0], 0: [0, 1, 1], 1: [0.26, 0.88, 1], 2: [0.44, 0.76, 1], 3: [0.58, 0.65, 1], 4: [0.66, 0.55, 0] };
+const stage = $("gstage");
+const gal = { photos: [], folder: null, seconds: 10 };
+const cards = new Map();          // step number -> card element
+let cur = 0, started = performance.now(), size = { w: 0, h: 0, x: 0 }, lastFront = null, loading = false;
+
+function fit() {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  let w = W / 1.62, h = w * 0.64;
+  if (h > H * 0.96) { h = H * 0.96; w = h / 0.64; }
+  size = { w, h, x: (W - w * 1.58) / 2 };
+  for (const [k, el] of cards) place(el, slotOf(k), false);
+}
+
+function slotOf(k) {
+  const pos = k - cur, visible = Math.min(4, gal.photos.length);
+  return pos < 0 ? -1 : pos >= visible ? 4 : pos;
+}
+
+function place(el, slot, animate) {
+  const [x, scale, opacity] = SLOTS[slot];
+  el.style.transition = animate ? "" : "none";
+  el.style.width = size.w + "px";
+  el.style.height = size.h + "px";
+  el.style.marginTop = -size.h / 2 + "px";
+  el.style.left = size.x + "px";
+  el.style.transform = `translateX(${(x * size.w).toFixed(1)}px) scale(${scale})`;
+  el.style.opacity = opacity;
+  el.style.zIndex = 10 - slot;
+  el.classList.toggle("front", slot === 0);
+}
+
+function photoUrl(k) {
+  const n = gal.photos.length, name = gal.photos[((k % n) + n) % n];
+  return "/photos/" + name.split("/").map(encodeURIComponent).join("/") + "?in=" + encodeURIComponent(gal.folder);
+}
+
+function makeCard(k) {
+  const el = document.createElement("div");
+  el.className = "g-card";
+  el.innerHTML = '<img alt=""><div class="g-progress"><div class="g-fill"></div><div class="g-dot"></div></div>';
+  el.querySelector("img").src = photoUrl(k);
+  return el;
+}
+
+function layout() {
+  const n = gal.photos.length, visible = Math.min(4, n), want = new Set();
+  if (n) for (let k = cur - 1; k <= cur + visible; k++) want.add(k);
+  for (const [k, el] of cards) if (!want.has(k)) { el.remove(); cards.delete(k); }
+  for (const k of want) {
+    let el = cards.get(k);
+    if (!el) {
+      el = makeCard(k);
+      place(el, k < cur ? -1 : 4, false);   // start off-stage, then glide in
+      stage.append(el);
+      el.getBoundingClientRect();
+      cards.set(k, el);
+    }
+    place(el, slotOf(k), true);
+  }
+}
+
+function step(d) {
+  if (gal.photos.length < 2) return;
+  cur += d;
+  started = performance.now();
+  layout();
+}
+
+function progress() {
+  const front = cards.get(cur);
+  if (!front) return;
+  const fill = front.querySelector(".g-fill"), dot = front.querySelector(".g-dot");
+  if (front !== lastFront) {             // new front card: start its bar at zero, without sliding back
+    fill.style.transition = dot.style.transition = "none";
+    fill.style.transform = "scaleX(0)"; dot.style.left = "0%";
+    fill.getBoundingClientRect();
+    fill.style.transition = dot.style.transition = "";
+    lastFront = front;
+    return;
+  }
+  if (gal.photos.length < 2) return;
+  const p = (performance.now() - started) / (gal.seconds * 1000);
+  if (p >= 1) { step(1); return; }
+  fill.style.transform = `scaleX(${p.toFixed(4)})`;
+  dot.style.left = (p * 100).toFixed(2) + "%";
+}
+
+function showChip() { $("gchiptext").textContent = `Auto-looping · ${gal.seconds}s`; }
 
 async function loadPhotos() {
+  if (loading) return;
+  loading = true;
   try {
     const data = await (await fetch("/api/photos")).json();
-    photos = data.photos;
-    clearInterval(slideTimer);
-    slideTimer = setInterval(nextSlide, data.seconds * 1000);
-    if (index < 0) nextSlide();
-  } catch (e) { /* try again later */ }
+    const changed = data.folder !== gal.folder;
+    gal.photos = data.photos;
+    gal.folder = data.folder;
+    $("gtitle").textContent = data.title;
+    if (changed) {
+      for (const el of cards.values()) el.remove();
+      cards.clear(); cur = 0; started = performance.now(); lastFront = null;
+    }
+    stage.querySelector(".g-empty")?.remove();
+    if (!gal.photos.length) {
+      const empty = document.createElement("div");
+      empty.className = "g-empty";
+      empty.textContent = `No photos in ${data.folder} yet. Copy some in from your Mac or phone.`;
+      stage.append(empty);
+    }
+    layout();
+  } catch (e) { /* try again at the next refresh */ }
+  loading = false;
 }
 
-function nextSlide() {
-  if (!photos.length) return;
-  index = (index + 1) % photos.length;
-  const url = "/photos/" + photos[index].split("/").map(encodeURIComponent).join("/");
-  const img = new Image();
-  img.onload = () => {
-    const back = 1 - front;
-    slides[back].style.backgroundImage = `url("${url}")`;
-    slides[back].classList.add("show");
-    slides[front].classList.remove("show");
-    front = back;
-  };
-  img.src = url;
-}
+$("gprev").onclick = () => step(-1);
+$("gnext").onclick = () => step(1);
+$("gchip").onclick = () => {
+  $("gfolder").value = gal.folder || "";
+  $("gsec").value = gal.seconds;
+  $("gerr").textContent = "";
+  $("gset").hidden = false;
+};
+$("gcancel").onclick = () => { $("gset").hidden = true; };
+$("gset").onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    const res = await fetch("/api/gallery", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder: $("gfolder").value, seconds: $("gsec").value }),
+    });
+    const data = await res.json();
+    if (!res.ok) { $("gerr").textContent = data.error || "Couldn't save."; return; }
+    gal.seconds = data.seconds; showChip();
+    $("gset").hidden = true;
+    loadPhotos();
+  } catch (e) {
+    $("gerr").textContent = "The hub isn't answering. Are you on the HallHub Wi-Fi?";
+  }
+};
 
-tick(); refresh(); loadPhotos();
+addEventListener("resize", fit);
+fit(); tick(); refresh(); loadPhotos();
 setInterval(tick, 1000);
 setInterval(refresh, 2000);
-setInterval(loadPhotos, 10 * 60 * 1000);
+setInterval(progress, 250);
+setInterval(loadPhotos, 5 * 60 * 1000);
 </script>
 </body>
 </html>

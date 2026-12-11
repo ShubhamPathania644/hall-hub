@@ -2,7 +2,7 @@
 
 Turn an old laptop into a hub that sits in the hall and runs by itself. **It doesn't need home internet.**
 
-- **Voice assistant**: say "Alexa", then ask in Hindi or English. It answers with fixed commands that work offline. When internet is available (for example an iPhone plugged in by USB), it switches to Claude Haiku 5.5 for natural questions.
+- **Voice assistant**: say "Hey Magic", then ask in Hindi or English. It answers with fixed commands that work offline. When internet is available (for example an iPhone plugged in by USB), it switches to Claude Haiku 5.5 for natural questions.
 - **Music**: finds and plays songs stored on the laptop, through a Bluetooth soundbar.
 - **Security camera**: the webcam records motion clips and keeps them for 30 days.
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
@@ -16,7 +16,7 @@ Built for an Acer laptop (Intel Pentium, 8 GB RAM, 256 GB SSD) running Debian 13
 
 | Works offline | Needs internet |
 |---|---|
-| "Alexa" wake word, Hindi + English speech recognition, voice replies | 🧠 Claude mode: natural questions, news, cricket scores |
+| "Hey Magic" wake phrase, Hindi + English speech recognition, voice replies | 🧠 Claude mode: natural questions, news, cricket scores |
 | Music, volume, Bluetooth soundbar | Weather updates. The last forecast stays on screen, marked with its date |
 | To-do list, timers, time, date, jokes | Updates (`git pull`, Debian security updates) |
 | Camera recording, live view and recordings over the hotspot | |
@@ -193,7 +193,7 @@ It uses very little data: a few KB per question, plus a weather update every 15 
 
 The hub checks every 30 seconds and switches by itself. Hindi and English are recognised side by side. With `REPLY_LANGUAGE = "hindi"`, replies are in Hindi in both modes.
 
-### Hindi fixed commands (say "Alexa", wait for the beep, then speak)
+### Hindi fixed commands (say "Hey Magic", wait for the beep, then speak)
 
 | | |
 |---|---|
@@ -227,6 +227,17 @@ The dashboard shows your photos as stacked cards: the front photo stays for a fe
 
 New photos copied into the folder show up within 5 minutes.
 
+### Screen sleep
+
+If nobody says "Hey Magic" for 10 minutes, the screen turns off and stays black, so anyone walking into the hall sees a laptop that looks switched off. The security camera keeps recording the whole time.
+
+- Say **"Hey Magic"** and the screen comes back on.
+- While music is playing, the screen stays on.
+- Phones and Macs on the HallHub Wi‑Fi still see the dashboard normally.
+- The laptop's power light stays on, and some webcams have a light that shows while recording.
+
+Change the minutes with `SCREEN_OFF_MINUTES` in `config.py` (`0` keeps the screen on all the time).
+
 ### Security camera
 
 - Clips are saved when motion is detected, and deleted after 30 days.
@@ -236,7 +247,7 @@ New photos copied into the folder show up within 5 minutes.
 
 ## Settings
 
-Everything is in `~/hall-hub/config.py`: wake word, city, folders, gallery folder and speed, soundbar, reply language, voices, hotspot name. After a change:
+Everything is in `~/hall-hub/config.py`: wake phrase, screen sleep, city, folders, gallery folder and speed, soundbar, reply language, voices, hotspot name. After a change:
 
 ```bash
 systemctl --user restart hall-hub
@@ -251,7 +262,10 @@ systemctl --user restart hall-hub
 | `HOTSPOT_NAME` | The Wi‑Fi name. Re-run `setup.sh` after changing it, then reboot |
 | `GALLERY_DIR`, `GALLERY_SECONDS`, `GALLERY_ORDER` | The gallery's folder, seconds per photo and order (see [Gallery](#gallery)) |
 | `DASHBOARD_ON_NETWORK = False` | Dashboard only on the laptop screen, not on phones |
-| `WAKE_THRESHOLD = 0.7` | Use this if it wakes up by mistake |
+| `WAKE_PHRASES` | What wakes it up: `("hey magic", "hi magic")`. It ignores everything else, including "Alexa" |
+| `WAKE_CONFIDENCE = 0.8` | Use this if it wakes up by mistake (0.65 to start with) |
+| `SCREEN_OFF_MINUTES = 10` | Minutes with nobody using it before the screen turns off. `0` keeps it on |
+| `SCREEN_ON_WHILE_MUSIC = False` | Lets the screen turn off even while music plays |
 
 To change the hotspot password, put the new one (8 characters or more) in `~/hall-hub/data/hotspot-password.txt`, run `bash ~/hall-hub/setup.sh` again, then reboot.
 
@@ -275,7 +289,8 @@ Your API key, passwords, to-do list, saved weather and downloaded models aren't 
 | Can't sign in to file sharing | Set the password again: `sudo smbpasswd -a $USER` |
 | `hallhub.local` not found | Use `10.42.0.1` instead |
 | Camera not working | `systemctl status motion` · check the webcam is found: `v4l2-ctl --list-devices` |
-| Doesn't wake up | Speak closer. Check the mic: `wpctl status` |
-| Wakes by mistake | `WAKE_THRESHOLD = 0.7` in `config.py` |
+| Doesn't wake up | Say "Hey Magic" clearly as two words, closer to the laptop. Check the mic: `wpctl status` |
+| Wakes by mistake | `WAKE_CONFIDENCE = 0.8` in `config.py`. Words that sound very close, like "hey Maggie", can still wake it |
+| Screen doesn't turn off | Look for `wlopm` and `brightnessctl` errors in `journalctl --user -u hall-hub -f`. Install them with `sudo apt install wlopm brightnessctl` |
 | Screen blank after boot | Log in with the USB keyboard and look at `journalctl --user -u hall-hub -b` |
 | Need the old Wi‑Fi setup back | `sudo cp /etc/network/interfaces.before-hallhub /etc/network/interfaces`, then reboot |

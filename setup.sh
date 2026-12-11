@@ -16,6 +16,8 @@ sudo apt install -y python3-venv python3-dev libportaudio2 \
   motion v4l-utils avahi-daemon cron unzip wget curl \
   network-manager dnsmasq-base nftables iw samba usbmuxd libimobiledevice-utils
 sudo usermod -aG audio,video,bluetooth,motion "$USER"
+# wlopm switches the screen fully off for screen sleep; without it only the backlight goes to 0
+sudo apt install -y wlopm || echo "wlopm isn't available: screen sleep will dim the backlight to 0 instead."
 
 echo "== Installing Python packages =="
 python3 -m venv "$DIR/venv"

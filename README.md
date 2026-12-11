@@ -6,7 +6,7 @@ Turn an old laptop into a hub that sits in the hall and runs by itself. **It doe
 - **Music**: finds and plays songs stored on the laptop, through a Bluetooth soundbar.
 - **Security camera**: the webcam records motion clips and keeps them for 30 days.
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
-- **Dashboard**: a photo slideshow with clock, weather and a to-do list that the assistant manages.
+- **Dashboard**: a photo gallery of stacked cards from any folder you pick, with clock, weather and a to-do list that the assistant manages.
 
 Built for an Acer laptop (Intel Pentium, 8 GB RAM, 256 GB SSD) running Debian 13 with no desktop, but any similar laptop works.
 
@@ -20,7 +20,7 @@ Built for an Acer laptop (Intel Pentium, 8 GB RAM, 256 GB SSD) running Debian 13
 | Music, volume, Bluetooth soundbar | Weather updates. The last forecast stays on screen, marked with its date |
 | To-do list, timers, time, date, jokes | Updates (`git pull`, Debian security updates) |
 | Camera recording, live view and recordings over the hotspot | |
-| Slideshow, clock, file sharing over the hotspot | |
+| Photo gallery, clock, file sharing over the hotspot | |
 
 Internet is needed **once, for setup**: about 1–2 GB, taken from your iPhone's Personal Hotspot. After that, plugging in an iPhone by USB brings Claude mode and weather back whenever you want ([see below](#internet-from-your-iphone-optional)).
 
@@ -152,7 +152,7 @@ The laptop stops using the iPhone's Wi‑Fi and starts its own **HallHub** hotsp
 
 ### 9. Add songs and photos
 
-Join the **HallHub** Wi‑Fi on your Mac, then in Finder: **Go → Connect to Server** (⌘K) → `smb://hallhub.local` → **Connect**. Sign in with your laptop username and the file sharing password, then pick **Hall Hub**. Drag songs into the **Music** folder and photos into **Pictures**.
+Join the **HallHub** Wi‑Fi on your Mac, then in Finder: **Go → Connect to Server** (⌘K) → `smb://hallhub.local` → **Connect**. Sign in with your laptop username and the file sharing password, then pick **Hall Hub**. Drag songs into the **Music** folder and photos into **Pictures** (or another folder: see [Gallery](#gallery)).
 
 Songs are found by their file names, so names like `Tum Hi Ho - Arijit Singh.mp3` work best. Folders inside `Music` are fine.
 
@@ -215,6 +215,18 @@ Song files keep their English names. Hindi song names are converted to Latin let
 
 With no internet, the weather answer is the last forecast the hub got, and it says which day that was from.
 
+### Gallery
+
+The dashboard shows your photos as stacked cards: the front photo stays for a few seconds (the white bar shows how long), then slides away and the next one comes forward. It loops forever.
+
+- **Which folder**: `GALLERY_DIR` in `config.py`, `~/Pictures` to start with. Folders inside it are included. It can be any folder in your home folder, or on a USB hard disk under `/media` or `/mnt`.
+- **How long each photo stays**: `GALLERY_SECONDS` in `config.py`, 10 to start with.
+- **Order**: `GALLERY_ORDER = "name"` shows them A to Z, one after another. `"shuffle"` mixes them.
+
+**Change it from your phone or Mac** without touching `config.py`: open the dashboard (http://hallhub.local:8000), tap **Auto-looping · 10s** above the photos, type the folder path (for example `~/Pictures/Goa trip`) and the seconds, then tap **Save**. The laptop screen switches within a few seconds. The **‹ ›** arrows go back and forward on the device you're using.
+
+New photos copied into the folder show up within 5 minutes.
+
 ### Security camera
 
 - Clips are saved when motion is detected, and deleted after 30 days.
@@ -224,7 +236,7 @@ With no internet, the weather answer is the last forecast the hub got, and it sa
 
 ## Settings
 
-Everything is in `~/hall-hub/config.py`: wake word, city, folders, slideshow speed, soundbar, reply language, voices, hotspot name. After a change:
+Everything is in `~/hall-hub/config.py`: wake word, city, folders, gallery folder and speed, soundbar, reply language, voices, hotspot name. After a change:
 
 ```bash
 systemctl --user restart hall-hub
@@ -237,6 +249,7 @@ systemctl --user restart hall-hub
 | `REPLY_LANGUAGE = "english"` | Replies in English instead of Hindi |
 | `HINDI_VOICE` | `hi_IN-priyamvada-medium.onnx` (default), `hi_IN-pratham-medium.onnx`, or `hi_IN-rohan-medium.onnx` (male, needs Piper 1.5+). Re-run `bash ~/hall-hub/setup.sh` after changing it (needs internet, so plug in the iPhone) |
 | `HOTSPOT_NAME` | The Wi‑Fi name. Re-run `setup.sh` after changing it, then reboot |
+| `GALLERY_DIR`, `GALLERY_SECONDS`, `GALLERY_ORDER` | The gallery's folder, seconds per photo and order (see [Gallery](#gallery)) |
 | `DASHBOARD_ON_NETWORK = False` | Dashboard only on the laptop screen, not on phones |
 | `WAKE_THRESHOLD = 0.7` | Use this if it wakes up by mistake |
 

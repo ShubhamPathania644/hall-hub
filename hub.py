@@ -25,7 +25,7 @@ from subprocess import DEVNULL
 
 import anthropic
 import sounddevice as sd
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory
 from openwakeword.model import Model as WakeModel
 from vosk import KaldiRecognizer, Model as VoskModel
 
@@ -37,6 +37,8 @@ DATA = BASE / "data"
 DATA.mkdir(exist_ok=True)
 TODO_FILE = DATA / "todo.json"
 PLAYLIST = DATA / "playlist.m3u"
+GALLERY_FILE = DATA / "gallery.json"     # folder and seconds changed from the dashboard
+GALLERY_ROOTS = (Path.home(), Path("/media"), Path("/mnt"))   # folders the gallery may show
 WEATHER_FILE = DATA / "weather.json"     # last forecast, kept for days with no internet
 WEATHER_STALE = 3 * 3600                 # older than this, replies say when it's from
 MPV_SOCKET = "/tmp/hallhub-mpv.sock"
@@ -849,23 +851,66 @@ def api_state():
     snapshot["now_playing"] = now_playing()
     snapshot["paused"] = bool(snapshot["now_playing"]) and not music_is_playing()
     snapshot["mode"] = "claude" if (claude and snapshot["online"]) else "offline"
+    snapshot["gallery"] = gallery_settings()
     return jsonify(snapshot)
+
+
+def gallery_settings():
+    settings = {"folder": config.GALLERY_DIR, "seconds": config.GALLERY_SECONDS}
+    try:
+        saved = json.loads(GALLERY_FILE.read_text())
+        settings.update({key: saved[key] for key in settings if key in saved})
+    except (OSError, ValueError):
+        pass
+    return settings
+
+
+def allowed_folder(folder):
+    return any(folder == root or root in folder.parents for root in GALLERY_ROOTS)
 
 
 @app.route("/api/photos")
 def api_photos():
+    folder = gallery_settings()["folder"]
     photos = []
-    for root, _, files in os.walk(config.PHOTOS_DIR):
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
         for name in files:
-            if Path(name).suffix.lower() in PHOTO_EXT:
-                photos.append(os.path.relpath(os.path.join(root, name), config.PHOTOS_DIR))
-    random.shuffle(photos)
-    return jsonify({"photos": photos, "seconds": config.SLIDE_SECONDS})
+            if Path(name).suffix.lower() in PHOTO_EXT and not name.startswith("."):
+                photos.append(os.path.relpath(os.path.join(root, name), folder))
+    if config.GALLERY_ORDER == "shuffle":
+        random.shuffle(photos)
+    else:
+        photos.sort(key=str.lower)
+    return jsonify({"photos": photos, "folder": folder, "title": Path(folder).name or folder})
+
+
+@app.route("/api/gallery", methods=["POST"])
+def api_gallery():
+    body = request.get_json(silent=True) or {}
+    settings = gallery_settings()
+    if "seconds" in body:
+        try:
+            seconds = int(body["seconds"])
+        except (TypeError, ValueError):
+            return jsonify(error="Seconds must be a whole number."), 400
+        if not 3 <= seconds <= 3600:
+            return jsonify(error="Pick between 3 and 3600 seconds."), 400
+        settings["seconds"] = seconds
+    if "folder" in body:
+        folder = Path(os.path.expanduser(str(body["folder"]).strip())).resolve()
+        if not folder.is_dir():
+            return jsonify(error=f"There's no folder {folder} on the laptop."), 400
+        if not allowed_folder(folder):
+            return jsonify(error="Pick a folder inside your home folder, /media or /mnt."), 400
+        settings["folder"] = str(folder)
+    GALLERY_FILE.write_text(json.dumps(settings))
+    return jsonify(settings)
 
 
 @app.route("/photos/<path:name>")
 def photo(name):
-    return send_from_directory(config.PHOTOS_DIR, name)
+    return send_from_directory(gallery_settings()["folder"], name)
 
 
 # ---------- main ----------

@@ -11,10 +11,15 @@ CITY_HINDI = "मोहाली"          # how the Hindi voice says the city
 LATITUDE = 30.77
 LONGITUDE = 76.69
 
-# Where your songs and slideshow photos are kept (folders inside are fine)
+# Where your songs are kept (folders inside are fine)
 MUSIC_DIR = os.path.expanduser("~/Music")
-PHOTOS_DIR = os.path.expanduser("~/Pictures")
-SLIDE_SECONDS = 15
+
+# Gallery: the photos shown as stacked cards, one after another (folders inside are fine).
+# Starting values: you can also change the folder and the seconds from the dashboard on
+# your phone (tap the "Auto-looping" button). Those changes are kept in data/gallery.json.
+GALLERY_DIR = os.path.expanduser("~/Pictures")   # e.g. "/media/hdd/Photos/Goa trip"
+GALLERY_SECONDS = 10                             # how long each photo stays in front
+GALLERY_ORDER = "name"                           # "name" (A to Z) or "shuffle"
 
 # Soundbar Bluetooth address, e.g. "AA:BB:CC:DD:EE:FF" (see README.md). Empty = laptop speakers
 SOUNDBAR_MAC = ""

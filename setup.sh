@@ -12,7 +12,7 @@ echo "== Installing system packages =="
 sudo apt update
 sudo apt install -y python3-venv python3-dev libportaudio2 \
   pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth bluez \
-  mpv cage chromium fonts-dejavu fonts-noto-core fonts-noto-color-emoji brightnessctl \
+  mpv cage chromium fonts-dejavu fonts-noto-core fonts-noto-color-emoji fonts-inter brightnessctl \
   motion v4l-utils avahi-daemon cron unzip wget curl \
   network-manager dnsmasq-base nftables iw samba usbmuxd libimobiledevice-utils
 sudo usermod -aG audio,video,bluetooth,motion "$USER"
@@ -20,7 +20,7 @@ sudo usermod -aG audio,video,bluetooth,motion "$USER"
 echo "== Installing Python packages =="
 python3 -m venv "$DIR/venv"
 "$DIR/venv/bin/pip" install --upgrade pip
-"$DIR/venv/bin/pip" install anthropic flask vosk sounddevice numpy piper-tts onnxruntime \
+"$DIR/venv/bin/pip" install anthropic flask vosk sounddevice numpy piper-tts onnxruntime mutagen \
   tqdm scipy scikit-learn requests
 # openwakeword asks for tflite-runtime, which has no build for this Python; it runs on onnx instead
 "$DIR/venv/bin/pip" install --no-deps openwakeword

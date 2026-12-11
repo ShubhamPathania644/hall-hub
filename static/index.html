@@ -18,6 +18,9 @@
     font-family: "Inter", -apple-system, "Segoe UI", "DejaVu Sans", "Noto Sans Devanagari", "Noto Color Emoji", sans-serif;
     -webkit-font-smoothing: antialiased; }
   body.kiosk, body.kiosk * { cursor: none !important; }
+  /* screen sleep: the laptop's own screen goes fully black (phones aren't affected) */
+  #sleep { position: fixed; inset: 0; background: #000; z-index: 1000; opacity: 0; pointer-events: none; transition: opacity 1.5s ease; }
+  body.kiosk.asleep #sleep { opacity: 1; }
   button, input { font: inherit; color: inherit; }
   .num { font-variant-numeric: tabular-nums; }
 
@@ -196,6 +199,7 @@
 </style>
 </head>
 <body>
+<div id="sleep"></div>
 <div class="wrap">
 
   <!-- analog clock -->
@@ -257,7 +261,7 @@
     <div class="todo-head"><h2>Your list</h2><span id="tcount" class="num">0 items</span></div>
     <div id="tsub"></div>
     <ul id="todo"></ul>
-    <div class="hint">🎙️ <span id="thint">“Alexa, add milk to my list”</span></div>
+    <div class="hint">🎙️ <span id="thint">“Hey Magic, add milk to my list”</span></div>
   </section>
 
   <!-- assistant and now playing -->
@@ -364,8 +368,8 @@ function ago(sec) {
 function showTodo(items) {
   const list = $("todo");
   $("tcount").textContent = items.length === 1 ? "1 item" : `${items.length} items`;
-  $("tsub").textContent = items.length ? "Say “Alexa, remove … from my list” when it's done." : "";
-  $("thint").textContent = items.length ? "“Alexa, what's on my list?”" : "“Alexa, add milk to my list”";
+  $("tsub").textContent = items.length ? "Say “Hey Magic, remove … from my list” when it's done." : "";
+  $("thint").textContent = items.length ? "“Hey Magic, what's on my list?”" : "“Hey Magic, add milk to my list”";
   if (!items.length) {
     list.innerHTML = `<li class="t-empty" style="background:none"><div class="big">✨</div><b>All clear</b><span>Nothing on your list.<br>Ask the hub to add something.</span></li>`;
     return;
@@ -421,6 +425,7 @@ function showAssistant(s) {
 async function refresh() {
   try {
     const s = await (await fetch("/api/state")).json();
+    document.body.classList.toggle("asleep", s.screen === "off");
     showAssistant(s);
     showWeather(s.weather);
     showTodo(s.todo_items || (s.todo || []).map(text => ({ text })));
@@ -510,6 +515,7 @@ function step(d) {
 }
 
 function progress() {
+  if (document.body.classList.contains("kiosk") && document.body.classList.contains("asleep")) { started += 250; return; }   // paused while dark
   songProgress();
   const front = cards.get(cur);
   if (!front) return;

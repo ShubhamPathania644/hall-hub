@@ -26,7 +26,6 @@ from subprocess import DEVNULL
 import anthropic
 import sounddevice as sd
 from flask import Flask, Response, jsonify, request, send_from_directory
-from openwakeword.model import Model as WakeModel
 from vosk import KaldiRecognizer, Model as VoskModel
 
 import config
@@ -49,11 +48,12 @@ RATE, BLOCK = 16000, 1280            # 80 ms of audio per block
 LISTEN_SECONDS = 7
 AUDIO_EXT = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".wma"}
 PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-WAKE_NAME = config.WAKE_WORD.replace("_", " ").title()
+WAKE_NAME = config.WAKE_PHRASES[0].title()          # "Hey Magic"
 HINDI = config.REPLY_LANGUAGE == "hindi"
 CITY = config.CITY_HINDI if HINDI else config.CITY
 
-state = {"status": "Starting…", "heard": "", "reply": "", "weather": None, "online": False}
+state = {"status": "Starting…", "heard": "", "reply": "", "weather": None, "online": False, "screen": "on"}
+last_used = time.time()              # last time someone used the assistant (for screen sleep)
 state_lock = threading.Lock()
 speak_lock = threading.Lock()
 todo_lock = threading.Lock()
@@ -905,6 +905,92 @@ def answer(heard):
 
 # ---------- listening ----------
 
+class WakeListener:
+    """Hears the wake phrase and nothing else.
+
+    With a custom openWakeWord model (config.WAKE_MODEL) it uses that. Otherwise the English
+    speech model listens with a grammar of only the wake phrases, so any other speech comes
+    out as unknown, and a phrase counts only when every word is heard with enough confidence."""
+
+    def __init__(self, english_model):
+        custom = BASE / config.WAKE_MODEL if config.WAKE_MODEL else None
+        self.oww = self.rec = None
+        if custom and custom.is_file():
+            from openwakeword.model import Model
+            self.oww = Model(wakeword_models=[str(custom)], inference_framework="onnx")
+            print("Wake phrase: custom model", custom.name, flush=True)
+        else:
+            phrases = [p.lower() for p in config.WAKE_PHRASES]
+            self.rec = KaldiRecognizer(english_model, RATE, json.dumps(phrases + ["[unk]"]))
+            self.rec.SetWords(True)
+            self.phrases = set(phrases)
+            print("Wake phrase:", " / ".join(phrases), flush=True)
+
+    def heard(self, data):
+        if self.oww:
+            return max(self.oww.predict(data[:, 0]).values()) > config.WAKE_CONFIDENCE
+        if not self.rec.AcceptWaveform(data.tobytes()):
+            return False
+        result = json.loads(self.rec.Result())
+        words = result.get("result", [])
+        hit = (result.get("text", "") in self.phrases and words
+               and min(w.get("conf", 0) for w in words) >= config.WAKE_CONFIDENCE)
+        if result.get("text") and result["text"] != "[unk]":
+            print("Wake check:", result["text"], [round(w.get("conf", 0), 2) for w in words], flush=True)
+        return bool(hit)
+
+    def reset(self):
+        if self.oww:
+            self.oww.reset()
+        else:
+            self.rec.Reset()
+
+
+def wayland_env():
+    """Environment that reaches the kiosk's screen (cage), or None if it isn't running."""
+    run = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    sockets = sorted(p.name for p in Path(run).glob("wayland-*") if not p.name.endswith(".lock"))
+    return dict(os.environ, XDG_RUNTIME_DIR=run, WAYLAND_DISPLAY=sockets[0]) if sockets else None
+
+
+def set_screen(on):
+    """Turn the laptop's screen fully on or off. The dashboard also goes black, in case
+    the display or backlight can't be switched off on this laptop."""
+    if get_state("screen") == ("on" if on else "off"):
+        return
+    set_state(screen="on" if on else "off")
+    print("Screen", "on" if on else "off", flush=True)
+    if not on:
+        time.sleep(2)                    # let the dashboard fade to black first
+    for command, env in ((["wlopm", "--on" if on else "--off", "*"], wayland_env()),
+                         (["brightnessctl", "-q", "set", "100%" if on else "0"], None)):
+        if command[0] == "wlopm" and not env:
+            continue
+        try:
+            subprocess.run(command, env=env, stdout=DEVNULL, stderr=DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError) as error:
+            print("Screen command failed:", command[0], error, flush=True)
+
+
+def mark_used():
+    global last_used
+    last_used = time.time()
+
+
+def screen_loop():
+    """Turns the screen off after config.SCREEN_OFF_MINUTES with nobody using the assistant."""
+    while True:
+        time.sleep(15)
+        try:
+            if config.SCREEN_ON_WHILE_MUSIC and music_is_playing():
+                mark_used()
+            idle = time.time() - last_used
+            if idle > config.SCREEN_OFF_MINUTES * 60 and get_state("screen") == "on":
+                set_screen(False)
+        except Exception as error:       # this loop must keep running whatever happens
+            print("Screen check failed:", error, flush=True)
+
+
 def listen_for_command(stream, recognizers):
     """Feed the same audio to every recognizer; returns {"en": text, "hi": text}."""
     results = {}
@@ -1038,13 +1124,16 @@ def main():
     threading.Thread(target=internet_loop, daemon=True).start()
     if config.SOUNDBAR_MAC:
         threading.Thread(target=soundbar_loop, daemon=True).start()
+    if config.SCREEN_OFF_MINUTES:
+        threading.Thread(target=screen_loop, daemon=True).start()
     if config.USE_CLAUDE and not claude:
         print("No ANTHROPIC_API_KEY set: using fixed commands only.", flush=True)
     subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"], stderr=DEVNULL)
     subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", "1.0"], stderr=DEVNULL)
 
-    wake = WakeModel(wakeword_models=[config.WAKE_WORD], inference_framework="onnx")
-    speech_models = {"en": VoskModel(str(BASE / config.VOSK_MODEL))}
+    english = VoskModel(str(BASE / config.VOSK_MODEL))   # also hears the wake phrase
+    wake = WakeListener(english)
+    speech_models = {"en": english}
     if "hi" in config.SPEECH_LANGUAGES:
         speech_models["hi"] = VoskModel(str(BASE / config.VOSK_HINDI_MODEL))
     if "en" not in config.SPEECH_LANGUAGES:
@@ -1057,8 +1146,10 @@ def main():
         with sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=BLOCK) as stream:
             while True:
                 data, _ = stream.read(BLOCK)
-                if max(wake.predict(data[:, 0]).values()) > config.WAKE_THRESHOLD:
+                if wake.heard(data):
                     break
+            mark_used()
+            threading.Thread(target=set_screen, args=(True,), daemon=True).start()
             was_playing, gen = music_is_playing(), music_gen
             if was_playing:
                 mpv_send("set_property", "pause", True)
@@ -1073,6 +1164,7 @@ def main():
             say(answer(heard))
         if was_playing and gen == music_gen:
             mpv_send("set_property", "pause", False)
+        mark_used()
 
 
 if __name__ == "__main__":

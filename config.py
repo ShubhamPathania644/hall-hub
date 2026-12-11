@@ -1,9 +1,18 @@
 """Hall Hub settings. Change these, then run: systemctl --user restart hall-hub"""
 import os
 
-# Wake word. Built-in choices: "alexa", "hey_jarvis", "hey_mycroft"
-WAKE_WORD = "alexa"
-WAKE_THRESHOLD = 0.5          # raise to 0.7 if it wakes up by mistake
+# Wake phrase: the hub answers only after hearing one of these (it ignores "Alexa" and everything else).
+WAKE_PHRASES = ("hey magic", "hi magic")
+WAKE_CONFIDENCE = 0.65        # 0 to 1: raise to 0.8 if it wakes up by mistake, lower to 0.5 if it misses you
+# Optional: a custom-trained openWakeWord model for the phrase, e.g. "models/hey_magic.onnx".
+# When the file exists it is used instead of the speech model (more accurate, see README.md).
+WAKE_MODEL = "models/hey_magic.onnx"
+
+# Screen sleep: after this many minutes with nobody using the assistant, the screen goes
+# completely dark and the laptop looks switched off. The camera keeps recording.
+# Saying the wake phrase turns the screen back on. 0 = never turn the screen off.
+SCREEN_OFF_MINUTES = 10
+SCREEN_ON_WHILE_MUSIC = True  # keep the screen on while a song is playing
 
 # Weather location (Open-Meteo, free, no account needed)
 CITY = "Mohali"

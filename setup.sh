@@ -13,7 +13,8 @@ sudo apt update
 sudo apt install -y python3-venv python3-dev libportaudio2 \
   pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth bluez \
   mpv cage chromium fonts-dejavu fonts-noto-core fonts-noto-color-emoji brightnessctl \
-  motion v4l-utils avahi-daemon cron unzip wget curl
+  motion v4l-utils avahi-daemon cron unzip wget curl \
+  network-manager dnsmasq-base nftables iw samba usbmuxd libimobiledevice-utils
 sudo usermod -aG audio,video,bluetooth,motion "$USER"
 
 echo "== Installing Python packages =="
@@ -71,6 +72,9 @@ set_motion stream_port 8081
 set_motion stream_maxrate 5
 set_motion stream_auth_method 2
 set_motion stream_authentication "hall:$(cat "$CAM_PASS_FILE")"
+# let your user read the recordings (for file sharing)
+sudo mkdir -p /var/lib/motion
+sudo chgrp motion /var/lib/motion && sudo chmod 2750 /var/lib/motion
 sudo systemctl enable --now motion
 sudo systemctl restart motion
 echo '0 3 * * * root find /var/lib/motion -type f -mtime +30 -delete' | sudo tee /etc/cron.d/hallcam-cleanup >/dev/null
@@ -84,6 +88,68 @@ HandleLidSwitchExternalPower=ignore
 HandleLidSwitchDocked=ignore
 EOF
 sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+
+echo "== Wi-Fi hotspot (starts at the next boot) =="
+HOTSPOT_NAME="$(cd "$DIR" && python3 -c 'import config; print(config.HOTSPOT_NAME)')"
+HOTSPOT_PASS_FILE="$DIR/data/hotspot-password.txt"
+[ -f "$HOTSPOT_PASS_FILE" ] || tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' </dev/urandom | head -c 10 > "$HOTSPOT_PASS_FILE"
+chmod 600 "$HOTSPOT_PASS_FILE"
+WIFI_DEV="$(iw dev | awk '/Interface/ {print $2; exit}')"
+HOTSPOT_OK=yes
+if [ -z "$WIFI_DEV" ]; then
+  echo "No Wi-Fi card found: skipping the hotspot."; HOTSPOT_OK=no
+else
+  if ! iw list | grep -A12 "Supported interface modes" | grep -E '\* AP$' >/dev/null; then
+    echo "WARNING: this Wi-Fi card doesn't list hotspot (AP) mode. The hotspot may not start."
+    echo "         A USB Wi-Fi dongle that supports AP mode fixes this."
+  fi
+  HOTSPOT_SETTINGS=(ssid "$HOTSPOT_NAME" 802-11-wireless.mode ap 802-11-wireless.band bg
+    ipv4.method shared ipv6.method disabled wifi-sec.key-mgmt wpa-psk
+    wifi-sec.psk "$(cat "$HOTSPOT_PASS_FILE")" wifi-sec.proto rsn wifi-sec.pairwise ccmp wifi-sec.group ccmp
+    connection.autoconnect yes)
+  if nmcli -t -f NAME connection show | grep -x "HallHub-hotspot" >/dev/null; then
+    # already made: update it without dropping a phone that is connected right now
+    sudo nmcli connection modify HallHub-hotspot "${HOTSPOT_SETTINGS[@]}"
+  else
+    sudo nmcli connection add type wifi ifname "$WIFI_DEV" con-name HallHub-hotspot "${HOTSPOT_SETTINGS[@]}"
+  fi
+  # Hand the Wi-Fi card to NetworkManager from the next boot. The Wi-Fi used during
+  # installation keeps working until then, so a running SSH session isn't cut off.
+  if grep -qw "$WIFI_DEV" /etc/network/interfaces 2>/dev/null; then
+    sudo cp -n /etc/network/interfaces /etc/network/interfaces.before-hallhub
+    printf 'auto lo\niface lo inet loopback\n' | sudo tee /etc/network/interfaces >/dev/null
+  fi
+fi
+# An iPhone plugged in by USB with Personal Hotspot on (or an Android phone with USB
+# tethering) becomes the internet connection by itself; the hotspot shares it on.
+sudo systemctl enable --now usbmuxd 2>/dev/null || true
+
+echo "== File sharing (Finder on a Mac, Files app on an iPhone) =="
+if ! grep -q "# hall-hub shares" /etc/samba/smb.conf; then
+  sudo tee -a /etc/samba/smb.conf >/dev/null <<EOF
+
+# hall-hub shares
+[Hall Hub]
+   comment = Songs, photos and Hall Hub files
+   path = $HOME
+   valid users = $USER
+   read only = no
+   force user = $USER
+
+[Camera recordings]
+   path = /var/lib/motion
+   valid users = $USER
+   read only = yes
+EOF
+fi
+if ! sudo pdbedit -L 2>/dev/null | grep "^$USER:" >/dev/null; then
+  echo
+  echo "Choose a password for file sharing. Your Mac and iPhone ask for it with the user name $USER."
+  echo "(You can use the same password as your laptop login.)"
+  sudo smbpasswd -a "$USER"
+fi
+sudo systemctl enable smbd
+sudo systemctl restart smbd
 
 echo "== Claude API key file =="
 ENV_FILE="$DIR/data/anthropic.env"
@@ -133,7 +199,12 @@ EOF
 fi
 
 echo
-echo "Setup finished."
-echo "Camera live view (from a phone or Mac on the same Wi-Fi): http://$(hostname).local:8081"
-echo "  user: hall   password: $(cat "$CAM_PASS_FILE")"
+echo "Setup finished. After the reboot:"
+if [ "$HOTSPOT_OK" = yes ]; then
+  echo "  Wi-Fi hotspot:  $HOTSPOT_NAME    password: $(cat "$HOTSPOT_PASS_FILE")"
+fi
+echo "  Dashboard:      http://$(hostname).local:8000"
+echo "  Camera:         http://$(hostname).local:8081    user: hall   password: $(cat "$CAM_PASS_FILE")"
+echo "  Files:          smb://$(hostname).local    user: $USER   password: the file sharing one you chose"
+echo "Write these down. The hotspot and camera passwords are also saved in $DIR/data/"
 echo "Next: add your Claude API key and pair your soundbar (see README.md), then run: sudo reboot"

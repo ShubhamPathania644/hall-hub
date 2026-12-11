@@ -37,6 +37,8 @@ DATA = BASE / "data"
 DATA.mkdir(exist_ok=True)
 TODO_FILE = DATA / "todo.json"
 PLAYLIST = DATA / "playlist.m3u"
+WEATHER_FILE = DATA / "weather.json"     # last forecast, kept for days with no internet
+WEATHER_STALE = 3 * 3600                 # older than this, replies say when it's from
 MPV_SOCKET = "/tmp/hallhub-mpv.sock"
 BEEP = "/tmp/hallhub-beep.wav"
 SAY_WAV = "/tmp/hallhub-say.wav"
@@ -422,6 +424,13 @@ def describe_weather(code):
     return "Unknown", "🌡️"
 
 
+def load_weather():
+    try:
+        return json.loads(WEATHER_FILE.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def weather_loop():
     url = ("https://api.open-meteo.com/v1/forecast"
            f"?latitude={config.LATITUDE}&longitude={config.LONGITUDE}"
@@ -434,7 +443,8 @@ def weather_loop():
             daily = data["daily"]
             now_text, now_icon = describe_weather(data["current"]["weather_code"])
             tomorrow_text, tomorrow_icon = describe_weather(daily["weather_code"][1])
-            set_state(weather={
+            weather = {
+                "updated": time.time(),
                 "city": config.CITY,
                 "temp": round(data["current"]["temperature_2m"]),
                 "text": now_text, "icon": now_icon,
@@ -443,23 +453,37 @@ def weather_loop():
                 "tomorrow": {"text": tomorrow_text, "icon": tomorrow_icon,
                              "max": round(daily["temperature_2m_max"][1]),
                              "min": round(daily["temperature_2m_min"][1])},
-            })
+            }
+            set_state(weather=weather)
+            WEATHER_FILE.write_text(json.dumps(weather))
+            wait = 15 * 60
         except (OSError, ValueError, KeyError, IndexError) as error:
             print("Weather update failed:", error, flush=True)
-        time.sleep(15 * 60)
+            wait = 60                    # try again soon: a plugged-in phone may bring internet
+        time.sleep(wait)
 
 
 def weather_text(tomorrow=False):
     w = get_state("weather")
+    old = None
+    if w and time.time() - w.get("updated", 0) > WEATHER_STALE:
+        old = datetime.datetime.fromtimestamp(w.get("updated", 0))
     if HINDI:
-        return hindi.weather_text(w, CITY, tomorrow)
+        text = hindi.weather_text(w, CITY, tomorrow)
+        if old:
+            text += f" यह जानकारी {old.day} {hindi.MONTHS[old.month - 1]} की है, तब से इंटरनेट नहीं मिला।"
+        return text
     if not w:
-        return "I don't have the weather yet."
+        return "I don't have the weather yet. I need internet once to get it."
     if tomorrow:
         tm = w["tomorrow"]
-        return f"Tomorrow in {w['city']}: {tm['text']}, between {tm['min']} and {tm['max']} degrees."
-    return (f"It's {w['temp']} degrees and {w['text'].lower()} in {w['city']}. "
-            f"Today's range is {w['min']} to {w['max']} degrees.")
+        text = f"Tomorrow in {w['city']}: {tm['text']}, between {tm['min']} and {tm['max']} degrees."
+    else:
+        text = (f"It's {w['temp']} degrees and {w['text'].lower()} in {w['city']}. "
+                f"Today's range is {w['min']} to {w['max']} degrees.")
+    if old:
+        text += f" That's from {old.strftime('%d %B').lstrip('0')}, the last time I had internet."
+    return text
 
 
 # ---------- bluetooth soundbar ----------
@@ -847,7 +871,9 @@ def photo(name):
 # ---------- main ----------
 
 def main():
-    threading.Thread(target=lambda: app.run(host="127.0.0.1", port=8000, use_reloader=False),
+    set_state(weather=load_weather())
+    host = "0.0.0.0" if config.DASHBOARD_ON_NETWORK else "127.0.0.1"
+    threading.Thread(target=lambda: app.run(host=host, port=8000, use_reloader=False),
                      daemon=True).start()
     threading.Thread(target=weather_loop, daemon=True).start()
     threading.Thread(target=internet_loop, daemon=True).start()

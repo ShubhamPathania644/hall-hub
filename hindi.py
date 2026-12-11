@@ -179,7 +179,7 @@ def date_text(now):
 
 def weather_text(w, city, tomorrow=False):
     if not w:
-        return "अभी मौसम की जानकारी नहीं है।"
+        return "अभी मौसम की जानकारी नहीं है। इसके लिए एक बार इंटरनेट चाहिए।"
     if tomorrow:
         t = w["tomorrow"]
         return f"कल {city} में {WEATHER[t['text']][1]} रहेगा, तापमान {t['min']} से {t['max']} डिग्री।"

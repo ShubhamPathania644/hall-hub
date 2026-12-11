@@ -25,7 +25,7 @@ from subprocess import DEVNULL
 
 import anthropic
 import sounddevice as sd
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 from openwakeword.model import Model as WakeModel
 from vosk import KaldiRecognizer, Model as VoskModel
 
@@ -36,6 +36,7 @@ BASE = Path(__file__).resolve().parent
 DATA = BASE / "data"
 DATA.mkdir(exist_ok=True)
 TODO_FILE = DATA / "todo.json"
+TODO_TIMES = DATA / "todo-added.json"    # when each item was added, for the dashboard
 PLAYLIST = DATA / "playlist.m3u"
 GALLERY_FILE = DATA / "gallery.json"     # folder and seconds changed from the dashboard
 GALLERY_ROOTS = (Path.home(), Path("/media"), Path("/mnt"))   # folders the gallery may show
@@ -101,6 +102,18 @@ def load_todo():
 
 def save_todo(items):
     TODO_FILE.write_text(json.dumps(items, indent=1, ensure_ascii=False))
+    try:                                 # forget the times of items that are gone
+        times = load_todo_times()
+        TODO_TIMES.write_text(json.dumps({k: v for k, v in times.items() if k in items}, ensure_ascii=False))
+    except OSError:
+        pass
+
+
+def load_todo_times():
+    try:
+        return json.loads(TODO_TIMES.read_text())
+    except (OSError, ValueError):
+        return {}
 
 
 # ---------- sound ----------
@@ -177,6 +190,79 @@ def now_playing():
     if not music_alive():
         return ""
     return (mpv_send("get_property", "media-title") or {}).get("data") or ""
+
+
+def split_song_name(stem):
+    """'03 - Tum Hi Ho - Arijit Singh' -> ('Tum Hi Ho', 'Arijit Singh')."""
+    stem = re.sub(r"^\s*\d{1,3}\s*[-._)]\s*", "", stem).replace("_", " ").strip()
+    title, _, artist = stem.partition(" - ")
+    return title.strip() or stem, artist.strip()
+
+
+def music_info():
+    """What the now-playing card shows, or None when nothing is loaded."""
+    if not music_alive():
+        return None
+
+    def prop(name):
+        return (mpv_send("get_property", name) or {}).get("data")
+
+    path = prop("path")
+    if not path:
+        return None
+    meta = {str(k).lower(): v for k, v in (prop("metadata") or {}).items()}
+    title, artist = split_song_name(Path(path).stem)
+    pos, count = prop("playlist-pos"), prop("playlist-count") or 0
+    upcoming = prop(f"playlist/{pos + 1}/filename") if isinstance(pos, int) and pos + 1 < count else None
+    return {
+        "title": meta.get("title") or title,
+        "artist": meta.get("artist") or artist,
+        "album": meta.get("album") or "",
+        "position": prop("time-pos") or 0,
+        "duration": prop("duration") or 0,
+        "paused": prop("pause") is True,
+        "index": pos + 1 if isinstance(pos, int) else 0,
+        "count": count,
+        "next": split_song_name(Path(upcoming).stem)[0] if upcoming else "",
+        "path": path,
+    }
+
+
+cover_cache = {}
+
+
+def cover_art(path):
+    """(mime, bytes) of a song's album art: from the file's tags, else cover.jpg/folder.jpg beside it."""
+    if path in cover_cache:
+        return cover_cache[path]
+    art = None
+    try:
+        import mutagen
+        tags = mutagen.File(path)
+        if tags is not None:
+            pictures = getattr(tags, "pictures", None)          # FLAC, Ogg
+            if pictures:
+                art = (pictures[0].mime, pictures[0].data)
+            elif tags.tags:
+                for key in tags.tags.keys():
+                    if str(key).startswith("APIC"):                # MP3
+                        art = (tags.tags[key].mime, tags.tags[key].data)
+                        break
+                if not art and "covr" in tags.tags:               # M4A
+                    data = tags.tags["covr"][0]
+                    art = ("image/png" if getattr(data, "imageformat", 0) == 14 else "image/jpeg", bytes(data))
+    except Exception as error:      # a bad file must never stop the hub; mutagen has many error types
+        print("Cover art failed:", error, flush=True)
+    if not art:
+        for name in ("cover.jpg", "folder.jpg", "cover.png", "front.jpg"):
+            picture = Path(path).parent / name
+            if picture.is_file():
+                art = ("image/png" if name.endswith("png") else "image/jpeg", picture.read_bytes())
+                break
+    if len(cover_cache) > 50:
+        cover_cache.clear()
+    cover_cache[path] = art
+    return art
 
 
 def stop_music():
@@ -315,6 +401,9 @@ def todo_add(item):
     with todo_lock:
         items = load_todo()
         items.append(item)
+        times = load_todo_times()
+        times.setdefault(item, time.time())
+        TODO_TIMES.write_text(json.dumps(times, ensure_ascii=False))
         save_todo(items)
     return t(f"Added {item} to the list.", f"{spoken_item(item)} लिस्ट में जोड़ दिया गया है।".strip())
 
@@ -436,14 +525,17 @@ def load_weather():
 def weather_loop():
     url = ("https://api.open-meteo.com/v1/forecast"
            f"?latitude={config.LATITUDE}&longitude={config.LONGITUDE}"
-           "&current=temperature_2m,weather_code"
-           "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=2")
+           "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
+           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
+           "&timezone=auto&forecast_days=2")
     while True:
         try:
             with urllib.request.urlopen(url, timeout=20) as response:
                 data = json.load(response)
-            daily = data["daily"]
-            now_text, now_icon = describe_weather(data["current"]["weather_code"])
+            daily, current = data["daily"], data["current"]
+            now_text, now_icon = describe_weather(current["weather_code"])
+            if not current.get("is_day", 1) and current["weather_code"] in (0, 1, 2):
+                now_icon = "🌙" if current["weather_code"] == 0 else "☁️"
             tomorrow_text, tomorrow_icon = describe_weather(daily["weather_code"][1])
             weather = {
                 "updated": time.time(),
@@ -452,9 +544,16 @@ def weather_loop():
                 "text": now_text, "icon": now_icon,
                 "max": round(daily["temperature_2m_max"][0]),
                 "min": round(daily["temperature_2m_min"][0]),
+                "feels": round(current.get("apparent_temperature", current["temperature_2m"])),
+                "humidity": current.get("relative_humidity_2m"),
+                "wind": round(current.get("wind_speed_10m") or 0),
+                "rain": (daily.get("precipitation_probability_max") or [None])[0],
+                "sunrise": (daily.get("sunrise") or [""])[0],
+                "sunset": (daily.get("sunset") or [""])[0],
                 "tomorrow": {"text": tomorrow_text, "icon": tomorrow_icon,
                              "max": round(daily["temperature_2m_max"][1]),
-                             "min": round(daily["temperature_2m_min"][1])},
+                             "min": round(daily["temperature_2m_min"][1]),
+                             "rain": (daily.get("precipitation_probability_max") or [None, None])[1]},
             }
             set_state(weather=weather)
             WEATHER_FILE.write_text(json.dumps(weather))
@@ -848,6 +947,12 @@ def api_state():
     with state_lock:
         snapshot = dict(state)
     snapshot["todo"] = load_todo()
+    times = load_todo_times()
+    snapshot["todo_items"] = [{"text": item, "added": times.get(item)} for item in snapshot["todo"]]
+    info = music_info()
+    if info:
+        info.pop("path")
+    snapshot["song"] = info
     snapshot["now_playing"] = now_playing()
     snapshot["paused"] = bool(snapshot["now_playing"]) and not music_is_playing()
     snapshot["mode"] = "claude" if (claude and snapshot["online"]) else "offline"
@@ -867,6 +972,15 @@ def gallery_settings():
 
 def allowed_folder(folder):
     return any(folder == root or root in folder.parents for root in GALLERY_ROOTS)
+
+
+@app.route("/api/cover")
+def api_cover():
+    info = music_info()
+    art = cover_art(info["path"]) if info else None
+    if not art:
+        return Response(status=404)
+    return Response(art[1], mimetype=art[0], headers={"Cache-Control": "max-age=3600"})
 
 
 @app.route("/api/photos")

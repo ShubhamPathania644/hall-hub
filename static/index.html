@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hall Hub</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; color: #fff; overflow: hidden; cursor: none;
+               font-family: "DejaVu Sans", "Noto Sans Devanagari", "Noto Color Emoji", sans-serif; }
+  .slide { position: fixed; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity 2s; }
+  .slide.show { opacity: 1; }
+  .shade { position: fixed; inset: 0;
+           background: linear-gradient(90deg, rgba(0,0,0,.8) 0%, rgba(0,0,0,.35) 55%, rgba(0,0,0,.65) 100%); }
+  .wrap { position: relative; height: 100%; display: grid; grid-template-columns: 1fr 34%;
+          grid-template-rows: 1fr auto; gap: 3vh 3vw; padding: 5vh 4vw; }
+  #clock { font-size: 20vh; font-weight: 700; line-height: 1; }
+  #date { font-size: 5vh; margin-top: 1.5vh; }
+  .weather { margin-top: 6vh; }
+  #wnow { font-size: 10vh; font-weight: 700; }
+  #wdesc, #wtomorrow { font-size: 3.6vh; margin-top: 1vh; }
+  #wtomorrow { opacity: .8; }
+  .card { background: rgba(0,0,0,.6); border-radius: 2vh; padding: 3vh; align-self: start; }
+  .card h2 { font-size: 3.6vh; margin-bottom: 1.5vh; }
+  #todo { list-style: none; font-size: 3.4vh; }
+  #todo li { padding: 1.2vh 0; border-bottom: 1px solid rgba(255,255,255,.2); }
+  .muted { opacity: .7; font-size: 3vh; }
+  .bar { grid-column: 1 / -1; display: flex; gap: 3vw; align-items: center; font-size: 3.2vh;
+         background: rgba(0,0,0,.65); border-radius: 2vh; padding: 2vh 3vh; }
+  #mode { white-space: nowrap; opacity: .85; }
+  #status { font-weight: 700; white-space: nowrap; }
+  #reply { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #music { white-space: nowrap; max-width: 35%; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div class="slide" id="s0"></div>
+<div class="slide" id="s1"></div>
+<div class="shade"></div>
+<div class="wrap">
+  <div>
+    <div id="clock">--:--</div>
+    <div id="date"></div>
+    <div class="weather">
+      <div id="wnow"></div>
+      <div id="wdesc" class="muted">Loading weather…</div>
+      <div id="wtomorrow"></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>📝 To-do</h2>
+    <ul id="todo"></ul>
+  </div>
+  <div class="bar">
+    <span id="mode"></span>
+    <span id="status">Starting…</span>
+    <span id="reply"></span>
+    <span id="music"></span>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+
+function tick() {
+  const now = new Date();
+  $("clock").textContent = now.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+  $("date").textContent = now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
+}
+
+async function refresh() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    $("mode").textContent = s.mode === "claude" ? "🧠 Claude" : "📴 Offline";
+    $("status").textContent = s.status;
+    $("reply").textContent = s.heard ? `“${s.heard}” → ${s.reply}` : s.reply;
+    $("music").textContent = s.now_playing ? `${s.paused ? "⏸" : "♪"} ${s.now_playing}` : "";
+    const w = s.weather;
+    if (w) {
+      $("wnow").textContent = `${w.icon} ${w.temp}°C`;
+      $("wdesc").textContent = `${w.text} in ${w.city} · ${w.min}° / ${w.max}°`;
+      $("wtomorrow").textContent = `Tomorrow: ${w.tomorrow.icon} ${w.tomorrow.text}, ${w.tomorrow.min}° / ${w.tomorrow.max}°`;
+    }
+    const list = $("todo");
+    list.replaceChildren();
+    if (!s.todo.length) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "Nothing yet. Say “add milk to my list”.";
+      list.append(li);
+    }
+    for (const item of s.todo) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      list.append(li);
+    }
+  } catch (e) {
+    $("status").textContent = "Hub not responding";
+  }
+}
+
+const slides = [$("s0"), $("s1")];
+let photos = [], index = -1, front = 0, slideTimer = null;
+
+async function loadPhotos() {
+  try {
+    const data = await (await fetch("/api/photos")).json();
+    photos = data.photos;
+    clearInterval(slideTimer);
+    slideTimer = setInterval(nextSlide, data.seconds * 1000);
+    if (index < 0) nextSlide();
+  } catch (e) { /* try again later */ }
+}
+
+function nextSlide() {
+  if (!photos.length) return;
+  index = (index + 1) % photos.length;
+  const url = "/photos/" + photos[index].split("/").map(encodeURIComponent).join("/");
+  const img = new Image();
+  img.onload = () => {
+    const back = 1 - front;
+    slides[back].style.backgroundImage = `url("${url}")`;
+    slides[back].classList.add("show");
+    slides[front].classList.remove("show");
+    front = back;
+  };
+  img.src = url;
+}
+
+tick(); refresh(); loadPhotos();
+setInterval(tick, 1000);
+setInterval(refresh, 2000);
+setInterval(loadPhotos, 10 * 60 * 1000);
+</script>
+</body>
+</html>

@@ -8,3 +8,4 @@ models/
 voices/
 *.onnx
 *.onnx.json
+vosk-model-*/

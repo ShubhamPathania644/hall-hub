@@ -3,7 +3,7 @@
 
 English and Hindi speech recognition run side by side. When the internet is up (and an
 API key is set), what you say goes to Claude Haiku 5.5, which answers and uses the hub's
-tools. When it isn't, the fixed Hindi and English commands in README.txt work offline.
+tools. When it isn't, the fixed Hindi and English commands in README.md work offline.
 """
 import datetime
 import difflib

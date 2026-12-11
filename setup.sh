@@ -136,4 +136,4 @@ echo
 echo "Setup finished."
 echo "Camera live view (from a phone or Mac on the same Wi-Fi): http://$(hostname).local:8081"
 echo "  user: hall   password: $(cat "$CAM_PASS_FILE")"
-echo "Next: add your Claude API key and pair your soundbar (see README.txt), then run: sudo reboot"
+echo "Next: add your Claude API key and pair your soundbar (see README.md), then run: sudo reboot"

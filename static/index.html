@@ -172,6 +172,37 @@
   .g-actions button { border: 0; border-radius: 10px; padding: 10px 18px; cursor: pointer; background: #E6E5EE; }
   .g-actions button[type=submit] { background: var(--ink); color: #fff; }
 
+  /* ---------- commands: floating button and panel ---------- */
+  .fab { align-self: center; flex: none; width: 8.4vh; height: 8.4vh; border: 0; border-radius: 50%; cursor: pointer;
+         display: grid; place-items: center; background: var(--accent); color: #fff;
+         box-shadow: 0 1.4vh 3vh rgba(91, 91, 214, .38), 0 .3vh .8vh rgba(52, 50, 96, .18); transition: transform .2s ease, background .2s ease; }
+  .fab:hover { transform: translateY(-.3vh); }
+  .fab:focus-visible { outline: .4vh solid var(--accent-soft); outline-offset: .4vh; }
+  .fab svg { width: 3.4vh; height: 3.4vh; }
+  .fab.is-open { background: var(--ink); box-shadow: var(--shadow); }
+  .cmds { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
+          background: rgba(27, 29, 48, .4); opacity: 0; visibility: hidden; transition: opacity .25s ease, visibility .25s; }
+  .cmds.open { opacity: 1; visibility: visible; }
+  .c-sheet { width: 95vw; height: 93vh; display: flex; flex-direction: column; background: #F6F5FB; border-radius: var(--r);
+             box-shadow: 0 3vh 8vh rgba(27, 29, 48, .35); padding: 2.6vh 2.2vw 2vh; transform: translateY(2vh) scale(.985); transition: transform .25s ease; }
+  .cmds.open .c-sheet { transform: none; }
+  .c-head { display: flex; align-items: flex-start; gap: 2vh; margin-bottom: 1.8vh; }
+  .c-head h2 { font-size: 3.4vh; font-weight: 700; letter-spacing: -.01em; }
+  .c-head p { font-size: 1.85vh; color: var(--muted); margin-top: .5vh; }
+  .c-close { margin-left: auto; flex: none; width: 5.2vh; height: 5.2vh; border-radius: 50%; border: 1px solid var(--line);
+             background: #fff; color: var(--muted); font-size: 3vh; line-height: 1; cursor: pointer; }
+  .c-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 1.3vh; }
+  .c-card { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: .7vh; background: #fff;
+            border: 1px solid rgba(27, 29, 48, .06); border-radius: 1.8vh; padding: 1.3vh 1.5vh; }
+  .c-card h3 { display: flex; align-items: center; gap: .8vh; font-size: 1.8vh; font-weight: 700; }
+  .c-card h3 i { font-style: normal; font-size: 2.2vh; }
+  .c-card ul { list-style: none; display: flex; flex-direction: column; gap: .3vh; }
+  .c-card li { font-size: 1.48vh; line-height: 1.25; }
+  .c-card .hi { margin-top: auto; padding-top: .6vh; border-top: 1px dashed rgba(27, 29, 48, .12); }
+  .c-card .hi li { color: var(--accent); }
+  .c-foot { margin-top: 1.4vh; display: flex; justify-content: space-between; gap: 2vh; font-size: 1.65vh; color: var(--muted); }
+  .c-foot b { color: var(--ink); font-weight: 600; }
+
   /* ---------- a phone held upright: one column ---------- */
   @media (orientation: portrait) {
     html, body { overflow: auto; }
@@ -193,6 +224,13 @@
     #status { font-size: 4.2vw; } #reply { font-size: 3.4vw; white-space: normal; }
     .player { width: auto; } .cover { width: 18vw; height: 18vw; } #ptitle { font-size: 4.6vw; } #partist { font-size: 3.6vw; }
     .p-tag, .p-pos, .p-bar, .p-next span { font-size: 2.8vw; } .p-next b { font-size: 3.4vw; } .p-next { display: none; }
+    .fab { position: fixed; right: 5vw; bottom: 5vw; z-index: 80; width: 15vw; height: 15vw; }
+    .fab svg { width: 6vw; height: 6vw; }
+    .c-sheet { width: 100vw; height: 100%; border-radius: 0; padding: 5vw 4.5vw; }
+    .c-head h2 { font-size: 6.4vw; } .c-head p { font-size: 3.6vw; } .c-close { width: 10vw; height: 10vw; font-size: 6vw; }
+    .c-grid { grid-template-columns: 1fr; grid-auto-rows: max-content; overflow-y: auto; gap: 3vw; }
+    .c-card { min-height: auto; overflow: visible; border-radius: 4vw; padding: 4vw; gap: 1.6vw; } .c-card h3 { font-size: 4.2vw; } .c-card h3 i { font-size: 5vw; }
+    .c-card li { font-size: 3.7vw; } .c-foot { font-size: 3.2vw; }
   }
 </style>
 </head>
@@ -282,6 +320,10 @@
       </div>
       <div class="p-next"><span>Up next</span><b id="pnext"></b></div>
     </div>
+    <button class="fab" id="fab" type="button" aria-label="Show all voice commands" aria-expanded="false" aria-controls="cmds"
+            title="All voice commands (or say “Hey Magic, show commands”)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></svg>
+    </button>
   </div>
 </div>
 
@@ -302,10 +344,25 @@
   </div>
 </form>
 
+<div class="cmds" id="cmds" role="dialog" aria-modal="true" aria-labelledby="ctitle" aria-hidden="true">
+  <div class="c-sheet">
+    <div class="c-head">
+      <div>
+        <h2 id="ctitle">Voice commands</h2>
+        <p>Say “Hey Magic”, wait for the beep, then say any of these, in English or Hindi. Everything works without internet.</p>
+      </div>
+      <button class="c-close" id="cclose" type="button" aria-label="Close the commands">×</button>
+    </div>
+    <div class="c-grid" id="cgrid"></div>
+    <div class="c-foot"><span id="cfoot"></span><span>English in black · <span lang="hi">हिंदी</span> in blue</span></div>
+  </div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 if (location.hostname === "127.0.0.1") document.body.classList.add("kiosk");   // the laptop's own screen
+const kiosk = document.body.classList.contains("kiosk");
 
 // ---------- analog clock ----------
 $("ticks").innerHTML = Array.from({ length: 60 }, (_, i) => {
@@ -425,6 +482,7 @@ async function refresh() {
     showWeather(s.weather);
     showTodo(s.todo_items || (s.todo || []).map(text => ({ text })));
     showSong(s.song);
+    if (kiosk) { cmdHub = s.panel_left > 0; cmdLeft = s.panel_left; showPanel(); }   // opened by voice
     if (s.gallery) {                       // changed from a phone: follow it here too
       if (s.gallery.folder !== gal.folder) loadPhotos();
       if (s.gallery.seconds !== gal.seconds) { gal.seconds = s.gallery.seconds; showChip(); }
@@ -583,8 +641,45 @@ $("gset").onsubmit = async (event) => {
   }
 };
 
+// ---------- commands panel ----------
+// The button opens it on any screen. On the laptop screen it also opens when someone says
+// "Hey Magic, show commands", and closes by itself after a couple of minutes.
+let guide = [], cmdLocal = false, cmdHub = false, cmdLeft = 0;
+const quoted = line => line.split(" · ").map(p => `“${esc(p)}”`).join(" · ");
+async function loadGuide() {
+  try {
+    guide = (await (await fetch("/api/commands")).json()).guide;
+    $("cgrid").innerHTML = guide.map(g => `<section class="c-card"><h3><i>${esc(g.icon)}</i>${esc(g.area)}</h3>
+      <ul>${g.en.map(l => `<li>${quoted(l)}</li>`).join("")}</ul>
+      <ul class="hi" lang="hi">${g.hi.map(l => `<li>${quoted(l)}</li>`).join("")}</ul></section>`).join("");
+  } catch (e) { setTimeout(loadGuide, 5000); }
+}
+function showPanel() {
+  const open = cmdLocal || cmdHub;
+  $("cmds").classList.toggle("open", open);
+  $("cmds").setAttribute("aria-hidden", String(!open));
+  $("fab").classList.toggle("is-open", open);
+  $("fab").setAttribute("aria-expanded", String(open));
+  $("cfoot").innerHTML = cmdHub && !cmdLocal
+    ? `Closes by itself in <b class="num">${clock(cmdLeft)}</b> · say “Hey Magic, close commands”`
+    : kiosk ? "Say “Hey Magic, close commands”, or tap ×" : "Tap × or outside the list to close";
+}
+function setPanel(open) {
+  cmdLocal = open;
+  if (!open && cmdHub) {                 // closing on the laptop screen: tell the hub too
+    cmdHub = false;
+    fetch("/api/panel", { method: "POST", headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ open: false }) }).catch(() => {});
+  }
+  showPanel();
+}
+$("fab").onclick = () => setPanel(!(cmdLocal || cmdHub));
+$("cclose").onclick = () => setPanel(false);
+$("cmds").onclick = event => { if (event.target === $("cmds")) setPanel(false); };
+addEventListener("keydown", event => { if (event.key === "Escape" && (cmdLocal || cmdHub)) setPanel(false); });
+
 addEventListener("resize", fit);
-fit(); tick(); refresh(); loadPhotos();
+fit(); tick(); refresh(); loadPhotos(); loadGuide(); showPanel();
 setInterval(tick, 250);
 setInterval(refresh, 2000);
 setInterval(progress, 250);

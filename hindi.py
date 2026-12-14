@@ -151,6 +151,10 @@ def parse(text):
     if re.search(r"(फिर से|दोबारा|एक बार और) (बोलो|बोलिए|बताओ|बताइए|कहो)|क्या कहा", t):
         return "repeat_reply", {}
 
+    # the commands panel on the screen
+    if "कमांड" in t:
+        return ("hide_commands", {}) if re.search(r"बंद|हटा", t) else ("show_commands", {})
+
     # stopwatch, reminders, alarms and timers come before "बंद करो", which stops the music
     if re.search(r"स्टॉप ?वॉच", t):
         if re.search(r"शुरू|चालू|स्टार्ट", t):

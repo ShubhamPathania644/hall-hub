@@ -51,7 +51,8 @@ WAKE_NAME = config.WAKE_PHRASES[0].title()          # "Hey Magic"
 HINDI = config.REPLY_LANGUAGE == "hindi"
 CITY = config.CITY_HINDI if HINDI else config.CITY
 
-state = {"status": "Starting…", "heard": "", "reply": "", "weather": None, "online": False, "screen": "on"}
+state = {"status": "Starting…", "heard": "", "reply": "", "weather": None, "online": False, "screen": "on",
+         "panel_until": 0}         # the commands panel is open on the laptop screen until this time
 last_used = time.time()              # last time someone used the assistant (for screen sleep)
 state_lock = threading.Lock()
 speak_lock = threading.Lock()
@@ -1129,6 +1130,83 @@ def help_text():
              "बोलिए: अरिजीत सिंह के गाने चलाओ।")
 
 
+# ---------- the commands panel ----------
+
+# What the dashboard's commands panel shows. Every example here is checked against the parsers.
+COMMAND_GUIDE = [
+    {"area": "Play music", "icon": "🎵",
+     "en": ["play music", "play songs by Arijit Singh", "play Tum Hi Ho", "shuffle all songs"],
+     "hi": ["गाना चलाओ", "अरिजीत सिंह के गाने चलाओ", "तुम ही हो चलाओ"]},
+    {"area": "Control", "icon": "⏯️",
+     "en": ["next · change the track", "previous song", "pause · resume · stop", "restart the song"],
+     "hi": ["अगला गाना · गाना बदलो", "पिछला गाना", "रोको · फिर से चलाओ · बंद करो"]},
+    {"area": "Seek, repeat, shuffle", "icon": "🔁",
+     "en": ["skip ahead thirty seconds", "rewind", "repeat this song · repeat off", "shuffle on · shuffle off"],
+     "hi": ["गाना तीस सेकंड आगे करो", "ये गाना रिपीट करो", "शफल करो"]},
+    {"area": "About the song", "icon": "🎤",
+     "en": ["what song is this", "who sings this", "how many songs do I have"],
+     "hi": ["कौन सा गाना है", "ये गाना किसने गाया है", "कितने गाने हैं"]},
+    {"area": "Volume", "icon": "🔊",
+     "en": ["volume up · volume down", "set the volume to fifty", "max volume", "mute · unmute",
+            "what's the volume"],
+     "hi": ["आवाज़ बढ़ाओ · आवाज़ कम करो", "आवाज़ पचास पर करो", "आवाज़ बंद करो · आवाज़ चालू करो"]},
+    {"area": "To-do list", "icon": "📝",
+     "en": ["add milk to my list", "remove milk from my list", "what's on my list", "clear my list"],
+     "hi": ["दूध लिस्ट में जोड़ो", "दूध लिस्ट से हटाओ", "लिस्ट में क्या है"]},
+    {"area": "Timers", "icon": "⏲️",
+     "en": ["set a timer for ten minutes", "how much time is left", "cancel the timer"],
+     "hi": ["पांच मिनट का टाइमर लगाओ", "टाइमर में कितना समय बचा है", "टाइमर बंद करो"]},
+    {"area": "Alarms", "icon": "⏰",
+     "en": ["set an alarm for six thirty am", "wake me up at seven", "what alarms do I have",
+            "cancel my alarms"],
+     "hi": ["सुबह साढ़े छह बजे का अलार्म लगाओ", "कौन से अलार्म लगे हैं", "अलार्म हटाओ"]},
+    {"area": "Reminders, stopwatch", "icon": "🔔",
+     "en": ["remind me in ten minutes to check the rice", "start the stopwatch", "stop the stopwatch"],
+     "hi": ["दस मिनट बाद याद दिलाना कि दूध उबल रहा है", "स्टॉपवॉच शुरू करो"]},
+    {"area": "Weather", "icon": "🌤️",
+     "en": ["what's the weather", "will it rain tomorrow", "when is sunset", "what's the humidity"],
+     "hi": ["मौसम कैसा है", "कल बारिश होगी क्या", "सूरज कब डूबेगा"]},
+    {"area": "Time and date", "icon": "🕒",
+     "en": ["what time is it", "what's the date", "what day is tomorrow"],
+     "hi": ["कितने बजे हैं", "आज कौन सा दिन है", "कल कौन सा दिन है"]},
+    {"area": "Laptop", "icon": "💻",
+     "en": ["turn off the screen", "what's the battery", "what's the Wi-Fi password",
+            "is the internet working", "disconnect the soundbar"],
+     "hi": ["स्क्रीन बंद करो", "बैटरी कितनी है", "वाईफ़ाई का पासवर्ड क्या है"]},
+    {"area": "Sums", "icon": "🧮",
+     "en": ["what is twenty five times four", "one hundred divided by eight", "ten percent of two hundred"],
+     "hi": ["पच्चीस गुणा चार कितना होता है", "सौ भाग पांच"]},
+    {"area": "Fun", "icon": "🎲",
+     "en": ["flip a coin", "roll a dice", "pick a number between one and ten", "tell me a joke"],
+     "hi": ["सिक्का उछालो", "पासा फेंको", "चुटकुला सुनाओ"]},
+    {"area": "Talk, and this list", "icon": "💬",
+     "en": ["hello · thank you", "say that again", "show commands · close commands"],
+     "hi": ["नमस्ते · धन्यवाद", "फिर से बोलो", "कमांड दिखाओ · कमांड बंद करो"]},
+]
+PANEL_SECONDS = 120                  # a panel opened by voice closes by itself after this
+
+
+def open_panel(seconds=PANEL_SECONDS):
+    wake_screen()
+    set_state(panel_until=time.time() + seconds)
+
+
+def show_commands():
+    open_panel()
+    return t("Here are all the commands. Say Hey Magic, close commands, to hide them.",
+             "सारी कमांड स्क्रीन पर दिख रही हैं। हटाने के लिए बोलिए: कमांड बंद करो।")
+
+
+def hide_commands():
+    set_state(panel_until=0)
+    return t("Closed the commands.", "कमांड की लिस्ट बंद कर दी गई है।")
+
+
+def help_command():
+    open_panel()
+    return help_text() + t(" The full list is on the screen.", " पूरी लिस्ट स्क्रीन पर है।")
+
+
 # ---------- running a command ----------
 
 last_spoken = ""
@@ -1181,7 +1259,9 @@ def run_tool(name, args):
         "thanks": lambda: t("You're welcome.", "आपका स्वागत है।"),
         "cancel": lambda: t("Okay.", "ठीक है।"),
         "repeat_reply": lambda: last_spoken or t("I haven't said anything yet.", "अभी तक कुछ नहीं कहा।"),
-        "help": help_text,
+        "help": help_command,
+        "show_commands": show_commands,
+        "hide_commands": hide_commands,
     }
     if name not in actions:
         raise ValueError(f"Unknown command {name}")
@@ -1221,6 +1301,13 @@ def english_parse(text):
         return "cancel", {}
     if has(r"\b(say (that|it) again|repeat (that|what you said)|what did you say|come again|pardon)\b"):
         return "repeat_reply", {}
+
+    # the commands panel
+    if has(r"\b(close|hide|dismiss)\b") and (has(r"\b(commands?|panel|help)\b")
+                                            or re.fullmatch(r"(close|hide|dismiss)( (it|this|that))?", s)):
+        return "hide_commands", {}
+    if has(r"\bcommands?\b"):
+        return "show_commands", {}
 
     # stopwatch, alarms, reminders, timers (before "stop", which would stop the music)
     if has(r"\bstopwatch\b"):
@@ -1391,7 +1478,7 @@ def english_parse(text):
         return "time", {}
     if has(r"\b(date|day|today)\b"):
         return "date", {"tomorrow": tomorrow}
-    if has(r"\b(what can you do|help|commands)\b"):
+    if has(r"\b(what can you do|help)\b"):
         return "help", {}
     return None
 
@@ -1549,6 +1636,7 @@ def api_state():
     snapshot["now_playing"] = now_playing()
     snapshot["paused"] = bool(snapshot["now_playing"]) and not music_is_playing()
     snapshot["gallery"] = gallery_settings()
+    snapshot["panel_left"] = max(0, round(snapshot.pop("panel_until") - time.time()))
     return jsonify(snapshot)
 
 
@@ -1612,6 +1700,22 @@ def api_gallery():
         settings["folder"] = str(folder)
     GALLERY_FILE.write_text(json.dumps(settings))
     return jsonify(settings)
+
+
+@app.route("/api/commands")
+def api_commands():
+    return jsonify(guide=COMMAND_GUIDE, seconds=PANEL_SECONDS)
+
+
+@app.route("/api/panel", methods=["POST"])
+def api_panel():
+    """Opens or closes the commands panel on the laptop screen (its close button uses this)."""
+    body = request.get_json(silent=True) or {}
+    if body.get("open"):
+        open_panel()
+    else:
+        set_state(panel_until=0)
+    return jsonify(open=bool(body.get("open")))
 
 
 @app.route("/photos/<path:name>")

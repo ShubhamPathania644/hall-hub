@@ -289,7 +289,8 @@ def music_control(action):
     global music_gen
     if not music_alive():
         return t("No music is playing.", "अभी कोई गाना नहीं चल रहा।")
-    music_gen += 1
+    if action not in ("what", "what_is_playing"):
+        music_gen += 1
     if action == "pause":
         mpv_send("set_property", "pause", True)
         return t("Paused.", "गाना रोक दिया गया है।")
@@ -298,6 +299,7 @@ def music_control(action):
         return t("Resumed.", "गाना फिर से चल रहा है।")
     if action == "next":
         mpv_send("playlist-next", "force")
+        mpv_send("set_property", "pause", False)   # the hub paused it to listen; mpv keeps that
         return t("Skipped to the next song.", "अगला गाना चल रहा है।")
     if action == "stop":
         stop_music()
@@ -686,7 +688,13 @@ def english_command(text):
         return parse_timer(s)
     if re.search(r"\b(weather|temperature|rain)\b", s):
         return weather_text("tomorrow" in s)
-    if "next" in s or "skip" in s:
+    if re.search(r"\b(volume|louder|quieter|softer|sound)\b", s) or re.search(r"\bturn (it )?(up|down)\b", s):
+        if re.search(r"\b(up|raise|increase|louder|higher|more)\b", s):
+            return change_volume("up")
+        if re.search(r"\b(down|lower|decrease|reduce|quieter|softer|less)\b", s):
+            return change_volume("down")
+    if re.search(r"\b(next|skip)\b", s) or re.search(r"\bchange\b.*\b(track|song|music)\b", s) \
+            or re.search(r"\b(another|different) (track|song)\b", s):
         return music_control("next")
     if "pause" in s:
         return music_control("pause")
@@ -696,10 +704,6 @@ def english_command(text):
         return music_control("stop")
     if "what song" in s or "what's playing" in s or "what is playing" in s:
         return music_control("what")
-    if "volume up" in s or "louder" in s:
-        return change_volume("up")
-    if "volume down" in s or "quieter" in s or "softer" in s:
-        return change_volume("down")
     if "connect" in s and "sound" in s:
         return connect_soundbar()
     if re.search(r"\btime\b", s):

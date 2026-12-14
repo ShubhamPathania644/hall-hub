@@ -208,7 +208,7 @@ Song files keep their English names. Hindi song names are converted to Latin let
 
 | | |
 |---|---|
-| Music | play music · play songs by Arijit Singh · play Tum Hi Ho · next · pause · resume · stop · what song is this · volume up · volume down |
+| Music | play music · play songs by Arijit Singh · play Tum Hi Ho · next · change the track · pause · resume · stop · what song is this · volume up · raise the volume · turn it up · volume down · lower the volume · turn it down |
 | To-do | add milk to my list · remind me to call the plumber · remove milk from my list · what's on my list · clear my list |
 | Weather | what's the weather · what's the weather tomorrow |
 | Other | what time is it · what's the date · set a timer for ten minutes · tell me a joke · connect the soundbar · what can you do |

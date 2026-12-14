@@ -33,14 +33,8 @@ GALLERY_ORDER = "name"                           # "name" (A to Z) or "shuffle"
 # Soundbar Bluetooth address, e.g. "AA:BB:CC:DD:EE:FF" (see README.md). Empty = laptop speakers
 SOUNDBAR_MAC = ""
 
-# Smart mode: when the internet is up, requests go to Claude; otherwise fixed commands.
-# The API key goes in data/anthropic.env (see README.md), not here.
-USE_CLAUDE = True
-CLAUDE_MODEL = "claude-haiku-5-5"
-WEB_SEARCH = True             # lets Claude look up news, scores, prices (billed per search)
-
-# Reply language: "hindi" or "english". In Hindi mode Claude answers in Hindi and the
-# Hindi voice speaks it. Offline fixed-command replies are in Hindi too.
+# Reply language: "hindi" or "english". Commands are understood in both languages either way;
+# this picks the language of the spoken replies.
 REPLY_LANGUAGE = "hindi"
 # Hindi voices: "hi_IN-priyamvada-medium.onnx", "hi_IN-pratham-medium.onnx",
 # or "hi_IN-rohan-medium.onnx" (male; needs Piper 1.5+). After changing, re-run setup.sh

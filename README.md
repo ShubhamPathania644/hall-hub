@@ -2,7 +2,7 @@
 
 Turn an old laptop into a hub that sits in the hall and runs by itself. **It doesn't need home internet.**
 
-- **Voice assistant**: say "Hey Magic", then ask in Hindi or English. It answers with fixed commands that work offline. When internet is available (for example an iPhone plugged in by USB), it switches to Claude Haiku 5.5 for natural questions.
+- **Voice assistant**: say "Hey Magic", then ask in Hindi or English. Speech is understood on the laptop itself, so it works with no internet and costs nothing to use. It knows over 60 commands: music, volume, to-do list, timers, alarms, reminders, weather, sums and more.
 - **Music**: finds and plays songs stored on the laptop, through a Bluetooth soundbar.
 - **Security camera**: the webcam records motion clips and keeps them for 30 days.
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
@@ -16,13 +16,13 @@ Built for an Acer laptop (Intel Pentium, 8 GB RAM, 256 GB SSD) running Debian 13
 
 | Works offline | Needs internet |
 |---|---|
-| "Hey Magic" wake phrase, Hindi + English speech recognition, voice replies | 🧠 Claude mode: natural questions, news, cricket scores |
-| Music, volume, Bluetooth soundbar | Weather updates. The last forecast stays on screen, marked with its date |
-| To-do list, timers, time, date, jokes | Updates (`git pull`, Debian security updates) |
+| "Hey Magic" wake phrase, Hindi + English speech recognition, voice replies, every voice command | Weather updates. The last forecast stays on screen, marked with its date |
+| Music, volume, Bluetooth soundbar | Updates (`git pull`, Debian security updates) |
+| To-do list, timers, alarms, reminders, stopwatch, time, date, sums, jokes | |
 | Camera recording, live view and recordings over the hotspot | |
 | Photo gallery, clock, file sharing over the hotspot | |
 
-Internet is needed **once, for setup**: about 1–2 GB, taken from your iPhone's Personal Hotspot. After that, plugging in an iPhone by USB brings Claude mode and weather back whenever you want ([see below](#internet-from-your-iphone-optional)).
+Internet is needed **once, for setup**: about 1–2 GB, taken from your iPhone's Personal Hotspot. After that, plugging in an iPhone by USB refreshes the weather whenever you want ([see below](#internet-from-your-iphone-optional)).
 
 ---
 
@@ -36,7 +36,6 @@ Internet is needed **once, for setup**: about 1–2 GB, taken from your iPhone's
 | An iPhone (or Android) with mobile data | Internet for setup, about 1–2 GB |
 | A Mac or PC | To prepare the USB stick |
 | A Bluetooth soundbar (optional) | Without one, the laptop speakers are used |
-| A Claude API key (optional) | For Claude mode when internet is available |
 
 ---
 
@@ -105,20 +104,7 @@ nano ~/hall-hub/config.py
 
 Set `CITY`, `CITY_HINDI`, `LATITUDE` and `LONGITUDE`. You can find a city's latitude and longitude on Google Maps: right‑click the city and the first line shows them.
 
-### 6. Add your Claude API key (optional)
-
-Only useful if you'll sometimes plug in an iPhone for internet.
-
-1. Create a key at https://platform.claude.com (**Settings → API keys**) and add credit under **Billing**. Haiku 5.5 is very cheap for this use.
-2. On the laptop:
-   ```bash
-   nano ~/hall-hub/data/anthropic.env
-   ```
-   Make the line read `ANTHROPIC_API_KEY=sk-ant-...your key...`, then save (Ctrl+O, Enter, Ctrl+X).
-
-This file is never uploaded to GitHub. Keep the key private.
-
-### 7. Pair the soundbar (optional)
+### 6. Pair the soundbar (optional)
 
 Put the soundbar in Bluetooth pairing mode, then on the laptop:
 
@@ -142,7 +128,7 @@ quit
 
 Then put that address in `~/hall-hub/config.py` as `SOUNDBAR_MAC = "AA:BB:CC:DD:EE:FF"`. If the soundbar drops, the hub reconnects to it every minute.
 
-### 8. Reboot
+### 7. Reboot
 
 ```bash
 sudo reboot
@@ -150,7 +136,7 @@ sudo reboot
 
 The laptop stops using the iPhone's Wi‑Fi and starts its own **HallHub** hotspot. The dashboard appears on screen by itself. You can unplug the keyboard and turn off the iPhone's hotspot. From now on the laptop only needs power.
 
-### 9. Add songs and photos
+### 8. Add songs and photos
 
 Join the **HallHub** Wi‑Fi on your Mac, then in Finder: **Go → Connect to Server** (⌘K) → `smb://hallhub.local` → **Connect**. Sign in with your laptop username and the file sharing password, then pick **Hall Hub**. Drag songs into the **Music** folder and photos into **Pictures** (or another folder: see [Gallery](#gallery)).
 
@@ -180,38 +166,64 @@ While connected to HallHub, a Mac has no internet unless a phone is plugged into
 
 Plug the iPhone into the laptop with its charging cable and turn on **Personal Hotspot**. The first time, unlock the iPhone and tap **Trust**.
 
-- Within a minute the hub switches to **🧠 Claude** and refreshes the weather.
+- Within a minute the hub refreshes the weather.
 - The HallHub hotspot keeps running and shares that internet, so your Mac gets internet too.
-- When you unplug the iPhone, the hub goes back to **📴 Offline** by itself.
+- The voice assistant works the same with or without it.
 
-It uses very little data: a few KB per question, plus a weather update every 15 minutes. An Android phone works the same way with **USB tethering** turned on.
+It uses very little data: a weather update every 15 minutes. An Android phone works the same way with **USB tethering** turned on.
 
-### Two modes (shown at the bottom-left of the screen)
+### Voice commands (say "Hey Magic", wait for the beep, then speak)
 
-- **🧠 Claude**: internet is available and an API key is set. Talk naturally and ask anything, e.g. "play something romantic by Arijit", "what's the cricket score", "add eggs and bread to the list".
-- **📴 Offline**: no internet. The fixed commands below still work.
+Everything is understood on the laptop: no internet, no account, no cost per question. Hindi and English are recognised side by side, so either works at any time. `REPLY_LANGUAGE` picks the language of the spoken replies. Each line below lists a few ways to say the same thing.
 
-The hub checks every 30 seconds and switches by itself. Hindi and English are recognised side by side. With `REPLY_LANGUAGE = "hindi"`, replies are in Hindi in both modes.
-
-### Hindi fixed commands (say "Hey Magic", wait for the beep, then speak)
+#### Hindi
 
 | | |
 |---|---|
-| Music | गाना चलाओ · अरिजीत सिंह के गाने चलाओ · तुम ही हो चलाओ · अगला गाना · रोको · फिर से चलाओ · बंद करो · कौन सा गाना है · आवाज़ बढ़ाओ · आवाज़ कम करो |
-| To-do | दूध लिस्ट में जोड़ो · दूध लिस्ट से हटाओ · लिस्ट में क्या है · लिस्ट साफ़ करो |
-| Timer | पांच मिनट का टाइमर लगाओ · आधे घंटे का टाइमर लगाओ |
-| Other | मौसम कैसा है · कल का मौसम · कितने बजे हैं · आज कौन सा दिन है · चुटकुला सुनाओ · साउंडबार जोड़ो |
+| Play | गाना चलाओ · अरिजीत सिंह के गाने चलाओ · तुम ही हो चलाओ · सारे गाने मिलाकर चलाओ |
+| Control | अगला गाना · गाना बदलो · पिछला गाना · रोको · फिर से चलाओ · बंद करो · गाना शुरू से चलाओ |
+| Seek, repeat, shuffle | गाना तीस सेकंड आगे करो · गाना पीछे करो · ये गाना रिपीट करो · रिपीट बंद करो · शफल करो · शफल बंद करो |
+| About the song | कौन सा गाना है · ये गाना किसने गाया है · कितने गाने हैं |
+| Volume | आवाज़ बढ़ाओ · आवाज़ कम करो · आवाज़ पचास पर करो · पूरी आवाज़ करो · आवाज़ बंद करो · आवाज़ चालू करो · आवाज़ कितनी है |
+| To-do | दूध लिस्ट में जोड़ो · दूध लिस्ट से हटाओ · लिस्ट में क्या है · लिस्ट में कितनी चीज़ें हैं · लिस्ट साफ़ करो |
+| Timer | पांच मिनट का टाइमर लगाओ · डेढ़ घंटे का टाइमर लगाओ · टाइमर में कितना समय बचा है · टाइमर बंद करो |
+| Alarm | सुबह छह बजे का अलार्म लगाओ · सुबह साढ़े छह बजे जगा देना · सवा सात बजे का अलार्म · कौन से अलार्म लगे हैं · अलार्म हटाओ |
+| Reminder | दस मिनट बाद याद दिलाना कि दूध उबल रहा है |
+| Stopwatch | स्टॉपवॉच शुरू करो · स्टॉपवॉच कितनी हुई · स्टॉपवॉच बंद करो |
+| Weather | मौसम कैसा है · कल का मौसम · कल बारिश होगी क्या · सूरज कब डूबेगा · हवा में नमी कितनी है |
+| Time and date | कितने बजे हैं · आज कौन सा दिन है · कल कौन सा दिन है |
+| Laptop | स्क्रीन बंद करो · स्क्रीन चालू करो · बैटरी कितनी है · वाईफ़ाई का पासवर्ड क्या है · इंटरनेट चल रहा है क्या · साउंडबार जोड़ो · साउंडबार हटाओ |
+| Sums and fun | पच्चीस गुणा चार कितना होता है · सौ भाग पांच · दो सौ पचास जमा पचास · सिक्का उछालो · पासा फेंको · कोई नंबर बताओ · चुटकुला सुनाओ |
+| Other | नमस्ते · धन्यवाद · फिर से बोलो · तुम क्या कर सकते हो |
 
 Song files keep their English names. Hindi song names are converted to Latin letters to find them.
 
-### English fixed commands
+#### English
 
 | | |
 |---|---|
-| Music | play music · play songs by Arijit Singh · play Tum Hi Ho · next · change the track · pause · resume · stop · what song is this · volume up · raise the volume · turn it up · volume down · lower the volume · turn it down |
-| To-do | add milk to my list · remind me to call the plumber · remove milk from my list · what's on my list · clear my list |
-| Weather | what's the weather · what's the weather tomorrow |
-| Other | what time is it · what's the date · set a timer for ten minutes · tell me a joke · connect the soundbar · what can you do |
+| Play | play music · play songs by Arijit Singh · play Tum Hi Ho · shuffle all songs · play something else |
+| Control | next · skip · change the track · previous song · go back · pause · resume · stop · restart the song · play it again |
+| Seek, repeat, shuffle | skip ahead thirty seconds · go back ten seconds · fast forward · rewind · repeat this song · turn off repeat · shuffle on · shuffle off |
+| About the song | what song is this · who sings this · how many songs do I have |
+| Volume | volume up · raise the volume · turn it up · volume down · lower the volume · set the volume to fifty · volume five (50%) · max volume · mute · unmute · what's the volume |
+| To-do | add milk to my list · remind me to call the plumber · remove milk from my list · what's on my list · how many things are on my list · clear my list |
+| Timer | set a timer for ten minutes · set a five minute timer · set a timer for an hour and a half · how much time is left · cancel the timer |
+| Alarm | set an alarm for six thirty am · wake me up at seven in the morning · alarm for quarter to eight · what alarms do I have · cancel my alarms |
+| Reminder | remind me in ten minutes to check the rice · remind me to call mom in half an hour |
+| Stopwatch | start the stopwatch · how long on the stopwatch · stop the stopwatch |
+| Weather | what's the weather · what's the weather tomorrow · will it rain tomorrow · when is sunset · what's the humidity · how windy is it |
+| Time and date | what time is it · what's the date · what day is tomorrow |
+| Laptop | turn off the screen · turn on the screen · what's the battery · what's the Wi-Fi password · is the internet working · connect the soundbar · disconnect the soundbar |
+| Sums and fun | what is twenty five times four · one hundred divided by eight · ten percent of two hundred and fifty · flip a coin · roll a dice · pick a number between one and ten · tell me a joke |
+| Other | hello · thank you · say that again · never mind · what can you do |
+
+Good to know:
+
+- An alarm rings once, at its time, then is removed. Without "am"/"pm" (or सुबह/शाम), it is set for the next time that hour comes round. Alarms are kept if the laptop restarts; timers, reminders and the stopwatch are not.
+- A muted hub can't speak its replies, but it still hears "Hey Magic, unmute".
+- "Disconnect the soundbar" stops the hub reconnecting it every minute, until you say "connect the soundbar".
+- The Wi‑Fi password is spoken letter by letter and shown on the screen, for guests.
 
 With no internet, the weather answer is the last forecast the hub got, and it says which day that was from.
 
@@ -255,8 +267,6 @@ systemctl --user restart hall-hub
 
 | Setting | What it does |
 |---|---|
-| `USE_CLAUDE = False` | Fixed commands only, even when internet is available |
-| `WEB_SEARCH = False` | Stops Claude searching the web (billed per search) |
 | `REPLY_LANGUAGE = "english"` | Replies in English instead of Hindi |
 | `HINDI_VOICE` | `hi_IN-priyamvada-medium.onnx` (default), `hi_IN-pratham-medium.onnx`, or `hi_IN-rohan-medium.onnx` (male, needs Piper 1.5+). Re-run `bash ~/hall-hub/setup.sh` after changing it (needs internet, so plug in the iPhone) |
 | `HOTSPOT_NAME` | The Wi‑Fi name. Re-run `setup.sh` after changing it, then reboot |
@@ -277,7 +287,7 @@ Plug in the iPhone for internet ([see above](#internet-from-your-iphone-optional
 cd ~/hall-hub && git pull && bash setup.sh && systemctl --user restart hall-hub
 ```
 
-Your API key, passwords, to-do list, saved weather and downloaded models aren't tracked by git, so updating keeps them.
+Your passwords, to-do list, alarms, saved weather and downloaded models aren't tracked by git, so updating keeps them.
 
 ## Troubleshooting
 
@@ -285,7 +295,8 @@ Your API key, passwords, to-do list, saved weather and downloaded models aren't 
 |---|---|
 | See what it hears, and any errors | `journalctl --user -u hall-hub -f` |
 | HallHub Wi‑Fi doesn't appear | `nmcli connection up HallHub-hotspot` shows the error. Some Wi‑Fi cards can't make a hotspot. Setup warns about this, and a USB Wi‑Fi dongle that supports "AP mode" fixes it |
-| iPhone plugged in but still 📴 Offline | Unlock the iPhone and tap **Trust**, check that Personal Hotspot is on, then look at `nmcli device` |
+| iPhone plugged in but the weather doesn't update | Unlock the iPhone and tap **Trust**, check that Personal Hotspot is on, then look at `nmcli device` |
+| It didn't understand a command | `journalctl --user -u hall-hub -f` shows what each recogniser heard (`Heard:`) and the command it picked (`Command:`). Speak after the beep, and use the wording in the tables above |
 | Can't sign in to file sharing | Set the password again: `sudo smbpasswd -a $USER` |
 | `hallhub.local` not found | Use `10.42.0.1` instead |
 | Camera not working | `systemctl status motion` · check the webcam is found: `v4l2-ctl --list-devices` |

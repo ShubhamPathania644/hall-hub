@@ -117,10 +117,8 @@
   /* ---------- bottom: assistant + now playing ---------- */
   .bottom { grid-area: bottom; display: flex; gap: 1.6vw; min-width: 0; }
   .assistant { flex: 1; display: flex; align-items: center; gap: 1.6vh; border-radius: 999px; padding: 1.2vh 1.4vh 1.2vh 1.2vh; min-width: 0; }
-  #mode { display: flex; align-items: center; gap: .8vh; padding: .7vh 1.4vh; border-radius: 999px; font-size: 1.8vh; font-weight: 600; white-space: nowrap; }
+  #mode { display: flex; align-items: center; color: var(--accent); background: var(--accent-soft); gap: .8vh; padding: .7vh 1.4vh; border-radius: 999px; font-size: 1.8vh; font-weight: 600; white-space: nowrap; }
   #mode::before { content: ""; width: 1.1vh; height: 1.1vh; border-radius: 50%; background: currentColor; }
-  #mode.claude { color: var(--accent); background: var(--accent-soft); }
-  #mode.offline { color: #A66A00; background: #FBF1DD; }
   .mic { width: 5.2vh; height: 5.2vh; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: #fff; position: relative; }
   .mic svg { width: 2.4vh; height: 2.4vh; }
   .mic.live { background: var(--red); }
@@ -267,7 +265,7 @@
   <!-- assistant and now playing -->
   <div class="bottom">
     <div class="card assistant">
-      <span id="mode" class="offline">Offline</span>
+      <span id="mode" title="Speech is understood on this laptop, without internet">On-device</span>
       <div class="mic" id="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
       <div class="a-text">
         <div id="status">Starting…</div>
@@ -413,9 +411,6 @@ function songProgress() {
 }
 
 function showAssistant(s) {
-  const mode = $("mode");
-  mode.className = s.mode === "claude" ? "claude" : "offline";
-  mode.textContent = s.mode === "claude" ? "Claude" : "Offline";
   $("status").textContent = s.status;
   $("reply").textContent = s.heard ? `“${s.heard}” → ${s.reply}` : s.reply;
   const st = (s.status || "").toLowerCase();

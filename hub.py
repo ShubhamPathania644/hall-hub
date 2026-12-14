@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Hall Hub: voice assistant, music search, to-do list, weather and a dashboard.
 
-English and Hindi speech recognition run side by side. When the internet is up (and an
-API key is set), what you say goes to Claude Haiku 5.5, which answers and uses the hub's
-tools. When it isn't, the fixed Hindi and English commands in README.md work offline.
+Everything runs on the laptop, with no internet and no paid services: English and Hindi
+speech recognition run side by side, and the commands listed in README.md are matched
+offline. Internet, when there is some, is only used to refresh the weather.
 """
 import datetime
 import difflib
@@ -23,7 +23,6 @@ import wave
 from pathlib import Path
 from subprocess import DEVNULL
 
-import anthropic
 import sounddevice as sd
 from flask import Flask, Response, jsonify, request, send_from_directory
 from vosk import KaldiRecognizer, Model as VoskModel
@@ -129,6 +128,8 @@ def make_beep():
 
 
 def say(text):
+    global last_spoken
+    last_spoken = text
     print("Hub:", text, flush=True)
     set_state(reply=text)
     with speak_lock:
@@ -143,11 +144,45 @@ def say(text):
             mpv_send("set_property", "pause", False)
 
 
+SINK = "@DEFAULT_AUDIO_SINK@"
+
+
+def wpctl(*args):
+    return subprocess.run(["wpctl", *args], capture_output=True, text=True).stdout
+
+
 def change_volume(direction):
-    step = "10%+" if direction == "up" else "10%-"
-    subprocess.run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step])
+    wpctl("set-mute", SINK, "0")
+    wpctl("set-volume", "-l", "1.0", SINK, "10%+" if direction == "up" else "10%-")
     return t(f"Volume turned {direction}.",
              "आवाज़ बढ़ा दी गई है।" if direction == "up" else "आवाज़ कम कर दी गई है।")
+
+
+def set_volume(percent):
+    percent = max(0, min(100, int(percent)))
+    wpctl("set-mute", SINK, "0")
+    wpctl("set-volume", "-l", "1.0", SINK, f"{percent / 100:.2f}")
+    return t(f"Volume set to {percent} percent.", f"आवाज़ {percent} पर कर दी गई है।")
+
+
+def mute(on=True):
+    wpctl("set-mute", SINK, "1" if on else "0")
+    if on:
+        return t("Muted. Say Hey Magic, unmute, to bring the sound back.",
+                 "आवाज़ बंद कर दी गई है। वापस लाने के लिए बोलिए: आवाज़ चालू करो।")
+    return t("The sound is back on.", "आवाज़ चालू कर दी गई है।")
+
+
+def volume_level():
+    out = wpctl("get-volume", SINK)          # e.g. "Volume: 0.40" or "Volume: 0.40 [MUTED]"
+    match = re.search(r"(\d+(?:\.\d+)?)", out)
+    if not match:
+        return t("I couldn't read the volume.", "आवाज़ का पता नहीं चल पाया।")
+    percent = round(float(match.group(1)) * 100)
+    if "MUTED" in out:
+        return t(f"The sound is muted. The volume is at {percent} percent.",
+                 f"आवाज़ बंद है। वॉल्यूम {percent} पर है।")
+    return t(f"The volume is at {percent} percent.", f"आवाज़ {percent} पर है।")
 
 
 # ---------- music ----------
@@ -285,29 +320,87 @@ def play_files(paths, shuffle=False):
     music_gen += 1
 
 
+KEEPS_RESUME = {"what", "who", "shuffle_on", "shuffle_off", "repeat_on", "repeat_off"}
+
+
+def unpause():
+    """The hub pauses music while it listens; a command that moves playback starts it again."""
+    mpv_send("set_property", "pause", False)
+
+
 def music_control(action):
     global music_gen
+    if action == "what_is_playing":
+        action = "what"
     if not music_alive():
         return t("No music is playing.", "अभी कोई गाना नहीं चल रहा।")
-    if action not in ("what", "what_is_playing"):
+    if action not in KEEPS_RESUME:   # these leave the music to resume after the reply
         music_gen += 1
     if action == "pause":
         mpv_send("set_property", "pause", True)
         return t("Paused.", "गाना रोक दिया गया है।")
     if action == "resume":
-        mpv_send("set_property", "pause", False)
+        unpause()
         return t("Resumed.", "गाना फिर से चल रहा है।")
     if action == "next":
         mpv_send("playlist-next", "force")
-        mpv_send("set_property", "pause", False)   # the hub paused it to listen; mpv keeps that
+        unpause()                    # mpv keeps the pause the hub set to listen
         return t("Skipped to the next song.", "अगला गाना चल रहा है।")
+    if action == "previous":
+        pos = (mpv_send("get_property", "playlist-pos") or {}).get("data")
+        if not pos:
+            mpv_send("seek", 0, "absolute")
+            unpause()
+            return t("This is the first song, so I started it again.",
+                     "यह पहला गाना है, इसलिए शुरू से चला दिया है।")
+        mpv_send("playlist-prev", "force")
+        unpause()
+        return t("Playing the previous song.", "पिछला गाना चल रहा है।")
+    if action == "restart":
+        mpv_send("seek", 0, "absolute")
+        unpause()
+        return t("Playing this song from the start.", "गाना शुरू से चल रहा है।")
     if action == "stop":
         stop_music()
         return t("Stopped the music.", "गाना बंद कर दिया गया है।")
+    if action in ("shuffle_on", "shuffle_off"):
+        on = action == "shuffle_on"
+        mpv_send("playlist-shuffle" if on else "playlist-unshuffle")
+        return t("Shuffle is on." if on else "Shuffle is off.",
+                 "गाने अब मिलाकर चलेंगे।" if on else "गाने अब क्रम से चलेंगे।")
+    if action in ("repeat_on", "repeat_off"):
+        on = action == "repeat_on"
+        mpv_send("set_property", "loop-file", "inf" if on else "no")
+        return t("This song will repeat." if on else "Repeat is off.",
+                 "यह गाना बार-बार चलेगा।" if on else "रिपीट बंद कर दिया गया है।")
+    if action == "who":
+        artist = (music_info() or {}).get("artist")
+        if not artist:
+            return t("I don't know who sings this one.", "इस गाने के गायक का पता नहीं।")
+        return t(f"This is {artist}.", f"यह गाना {artist} का है।" if hindi.has_hindi(artist)
+                 else "गायक का नाम स्क्रीन पर दिख रहा है।")
     title = now_playing()
     if not title:
         return t("I'm not sure what's playing.", "पता नहीं कौन सा गाना है।")
     return t(f"This is {title}.", "गाने का नाम स्क्रीन पर दिख रहा है।")
+
+
+def seek_music(seconds):
+    global music_gen
+    if not music_alive():
+        return t("No music is playing.", "अभी कोई गाना नहीं चल रहा।")
+    music_gen += 1
+    mpv_send("seek", int(seconds), "relative")
+    unpause()
+    amount = speak_duration(abs(seconds))
+    if seconds > 0:
+        return t(f"Skipped ahead {amount}.", f"गाना {amount} आगे कर दिया है।")
+    return t(f"Went back {amount}.", f"गाना {amount} पीछे कर दिया है।")
+
+
+def song_count():
+    count = len(scan_music())
+    return t(f"You have {count} songs.", f"आपके पास {count} गाने हैं।")
 
 
 def simplify(latin):
@@ -378,14 +471,15 @@ def play_music(query="", mode="all"):
 
 
 def parse_play(query):
+    """'songs by Arijit Singh' -> a play_music command."""
     query = re.sub(r"^(?:the )?(?:song|track) ", "", query).strip()
     if query in {"", "music", "some music", "songs", "some songs", "a song", "something",
-                 "anything", "my music", "all songs", "all music"}:
-        return play_music(mode="all")
+                 "anything", "my music", "all songs", "all music", "all my songs"}:
+        return "play_music", {"query": "", "mode": "all"}
     by_artist = re.match(r"^(?:songs|music|something|anything) (?:by|from|of) (.+)", query)
     if by_artist:
-        return play_music(by_artist.group(1), mode="artist")
-    return play_music(query, mode="song")
+        return "play_music", {"query": by_artist.group(1), "mode": "artist"}
+    return "play_music", {"query": query, "mode": "song"}
 
 
 # ---------- to-do list ----------
@@ -437,61 +531,335 @@ def todo_read():
              f"लिस्ट में {len(items)} चीज़ें हैं: " + ", ".join(items) + "।")
 
 
+def todo_count():
+    count = len(load_todo())
+    if not count:
+        return t("Your list is empty.", "आपकी लिस्ट खाली है।")
+    return t(f"You have {count} thing{'s' if count != 1 else ''} on your list.", f"लिस्ट में {count} चीज़ें हैं।")
+
+
 def parse_todo(text):
-    add = (re.match(rf"^(?:add|put) (.+?) (?:to|on|in) {LIST_WORDS}$", text)
+    """An English to-do sentence -> a command."""
+    add = (re.match(rf"^(?:add|put|write) (.+?) (?:to|on|in|into) {LIST_WORDS}$", text)
            or re.match(r"^remind me to (.+)$", text))
-    remove = re.match(rf"^(?:remove|delete|cross off|tick off) (.+?) (?:from|off|on) {LIST_WORDS}$", text)
+    remove = re.match(rf"^(?:remove|delete|cross off|tick off|take) (.+?) (?:from|off|on) {LIST_WORDS}$", text)
     if add:
-        return todo_add(add.group(1))
+        return "add_todo", {"item": add.group(1)}
     if remove:
-        return todo_remove(remove.group(1))
-    if "clear" in text or "empty" in text:
-        return todo_clear()
-    return todo_read()
+        return "remove_todo", {"item": remove.group(1)}
+    if re.search(r"\b(clear|empty|delete everything)\b", text):
+        return "clear_todo", {}
+    if re.search(r"\bhow many\b", text):
+        return "todo_count", {}
+    return "read_todo", {}
 
 
-# ---------- timers ----------
+# ---------- numbers and durations ----------
 
-def words_to_number(text):
-    total, found = 0, False
-    for word in text.split():
+UNITS = {"second": 1, "seconds": 1, "sec": 1, "secs": 1, "minute": 60, "minutes": 60,
+         "min": 60, "mins": 60, "hour": 3600, "hours": 3600}
+
+
+def words_to_number(text, strict=False):
+    """'twenty five' -> 25, 'two hundred and five' -> 205, '7' -> 7.
+    strict: every word must belong to the number, otherwise None."""
+    total = current = 0
+    found = False
+    for word in text.replace("-", " ").split():
         if word.isdigit():
-            total += int(word)
-            found = True
+            current += int(word)
         elif word in NUMBER_WORDS:
-            total += NUMBER_WORDS[word]
-            found = True
-    return total if found else None
+            current += NUMBER_WORDS[word]
+        elif word == "hundred":
+            current = (current or 1) * 100
+        elif word == "thousand":
+            total += (current or 1) * 1000
+            current = 0
+        elif word == "and" and found:
+            continue
+        else:
+            if strict:
+                return None
+            continue
+        found = True
+    return total + current if found else None
 
 
-def start_timer(seconds, label):
+def parse_duration(text):
+    """'five minutes' -> 300, 'an hour and a half' -> 5400, 'half an hour' -> 1800,
+    'one hour and thirty minutes' -> 5400. None when no length is said."""
+    words = text.replace("-", " ").split()
+    total, number, last_unit, i = 0, [], None, 0
+    while i < len(words):
+        word = words[i]
+        if word == "half" and words[i + 1:i + 3] in (["an", "hour"], ["a", "minute"]):
+            total += UNITS[words[i + 2]] // 2
+            i += 3
+            continue
+        if words[i:i + 3] == ["and", "a", "half"] and last_unit:
+            total += last_unit // 2
+            i += 3
+            continue
+        if word in UNITS:
+            if len(number) > 1 and number[0] in ("a", "an"):
+                number = number[1:]      # "a five minute timer"
+            amount = words_to_number(" ".join(number), strict=True) if number else None
+            if amount:
+                total += amount * UNITS[word]
+                last_unit = UNITS[word]
+            number = []
+        elif word in NUMBER_WORDS or word.isdigit() or word in ("hundred", "thousand") \
+                or (word == "and" and number):
+            number.append(word)
+        else:
+            number = []
+        i += 1
+    return total or None
+
+
+def speak_duration(seconds):
+    seconds = int(round(abs(seconds)))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if HINDI:
+        parts = ([f"{hours} {'घंटा' if hours == 1 else 'घंटे'}"] if hours else []) + \
+                ([f"{minutes} मिनट"] if minutes else []) + ([f"{secs} सेकंड"] if secs else [])
+        return " ".join(parts) or "0 सेकंड"
+
+    def unit(n, word):
+        return f"{n} {word}{'' if n == 1 else 's'}"
+    parts = ([unit(hours, "hour")] if hours else []) + ([unit(minutes, "minute")] if minutes else []) \
+        + ([unit(secs, "second")] if secs else [])
+    if not parts:
+        return "0 seconds"
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+# ---------- timers and reminders ----------
+
+timers = []                          # {"label", "end", "reminder", "timer"}
+timers_lock = threading.Lock()
+
+
+def wake_screen():
+    mark_used()
+    threading.Thread(target=set_screen, args=(True,), daemon=True).start()
+
+
+def reminder_words(text):
+    """Hindi replies say the reminder only if it is written in Hindi."""
+    if not HINDI or hindi.has_hindi(text):
+        return text
+    return "स्क्रीन पर देखिए"
+
+
+def start_timer(seconds, label=None, reminder=None):
     seconds = int(seconds)
     if seconds <= 0:
         return t("The timer length must be more than zero.", "टाइमर का समय शून्य से ज़्यादा होना चाहिए।")
+    label = label or speak_duration(seconds)
+    entry = {"label": label, "end": time.time() + seconds, "reminder": reminder}
 
     def ring():
+        with timers_lock:
+            if entry not in timers:      # cancelled
+                return
+            timers.remove(entry)
+        wake_screen()
         for _ in range(3):
             subprocess.run(["pw-play", BEEP], stderr=DEVNULL)
-        say(t(f"Your {label} timer is done.", f"{label} का टाइमर पूरा हो गया।"))
+        if reminder:
+            say(t(f"Reminder: {reminder}.", f"याद दिला रहे हैं: {reminder_words(reminder)}।"))
+        else:
+            say(t(f"Your {label} timer is done.", f"{label} का टाइमर पूरा हो गया।"))
 
-    threading.Timer(seconds, ring).start()
+    entry["timer"] = threading.Timer(seconds, ring)
+    entry["timer"].daemon = True
+    with timers_lock:
+        timers.append(entry)
+    entry["timer"].start()
+    if reminder:
+        return t(f"Okay, I'll remind you in {speak_duration(seconds)}.",
+                 f"ठीक है, {speak_duration(seconds)} बाद याद दिला दिया जाएगा।")
     return t(f"Timer set for {label}.", f"{label} का टाइमर लगा दिया गया है।")
 
 
-def parse_timer(text):
-    match = re.search(r"(?:for|timer) (.+?) (second|minute|hour)s?\b", text)
-    amount = words_to_number(match.group(1)) if match else None
-    if not amount:
-        return timer_help()
-    unit = match.group(2)
-    seconds = amount * {"second": 1, "minute": 60, "hour": 3600}[unit]
-    hindi_unit = {"second": "सेकंड", "minute": "मिनट", "hour": "घंटे"}[unit]
-    return start_timer(seconds, t(f"{amount} {unit}{'s' if amount != 1 else ''}", f"{amount} {hindi_unit}"))
+def cancel_timers():
+    with timers_lock:
+        count = len(timers)
+        for entry in timers:
+            entry["timer"].cancel()
+        timers.clear()
+    if not count:
+        return t("There's no timer running.", "कोई टाइमर नहीं चल रहा।")
+    return t("Cancelled the timer." if count == 1 else f"Cancelled {count} timers.",
+             "टाइमर बंद कर दिया गया है।" if count == 1 else f"{count} टाइमर बंद कर दिए गए हैं।")
+
+
+def timer_left():
+    with timers_lock:
+        if not timers:
+            return t("There's no timer running.", "कोई टाइमर नहीं चल रहा।")
+        entry = min(timers, key=lambda e: e["end"])
+    left = speak_duration(max(1, math.ceil(entry["end"] - time.time())))
+    if entry["reminder"]:
+        return t(f"{left} until your reminder.", f"रिमाइंडर में {left} बाकी हैं।")
+    return t(f"{left} left on the timer.", f"टाइमर में {left} बाकी हैं।")
 
 
 def timer_help():
     return t("Say something like: set a timer for five minutes.",
              "ऐसे बोलिए: पांच मिनट का टाइमर लगाओ।")
+
+
+# ---------- alarms ----------
+
+ALARM_FILE = DATA / "alarms.json"
+alarm_lock = threading.Lock()
+
+
+def load_alarms():
+    try:
+        return json.loads(ALARM_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+
+
+def clock_words(hour, minute):
+    if HINDI:
+        return hindi.clock_text(hour, minute)
+    return datetime.time(hour, minute).strftime("%I:%M %p").lstrip("0")
+
+
+def pick_hour(hour, minute, period=None):
+    """hour as said (1-12, or 0-23) -> 0-23. With no am/pm said, the next time it comes round."""
+    if period == "am":
+        return hour % 12
+    if period == "pm":
+        return hour % 12 + 12
+    if hour == 0 or hour > 12:
+        return hour
+    now = datetime.datetime.now()
+    for h in (hour % 12, hour % 12 + 12):
+        if (h, minute) > (now.hour, now.minute):
+            return h
+    return hour % 12
+
+
+def parse_clock(text):
+    """'six thirty am' -> (6, 30, 'am'), 'quarter past seven' -> (7, 15, None). None if no time."""
+    period = None
+    if re.search(r"\b(a ?m|in the morning|morning)\b", text):
+        period = "am"
+    elif re.search(r"\b(p ?m|in the (afternoon|evening)|evening|afternoon|tonight|at night)\b", text):
+        period = "pm"
+    text = re.sub(r"\b(a ?m|p ?m|in the (morning|afternoon|evening)|morning|evening|afternoon|tonight|"
+                  r"at night|o'? ?clock)\b", " ", text).replace(":", " ")
+    match = re.search(r"\b(half|quarter) (past|to) (\w+)", text)
+    if match:
+        hour = words_to_number(match.group(3), strict=True)
+        if hour is None or not 1 <= hour <= 12:
+            return None
+        minute = 30 if match.group(1) == "half" else 15
+        if match.group(2) == "to":
+            hour, minute = (hour - 1) or 12, 60 - minute
+        return hour, minute, period
+    words = text.split()
+    start = next((i for i, w in enumerate(words) if w.isdigit() or w in NUMBER_WORDS and w not in ("a", "an")), None)
+    if start is None:
+        return None
+    hour = words_to_number(words[start], strict=True)
+    rest = []
+    for word in words[start + 1:]:
+        if word.isdigit() or word in NUMBER_WORDS or word in ("oh", "o"):
+            rest.append(word)
+        else:
+            break
+    rest = [w for w in rest if w not in ("oh", "o")]
+    minute = words_to_number(" ".join(rest), strict=True) if rest else 0
+    if hour is None or minute is None or not (0 <= hour <= 23 and 0 <= minute < 60):
+        return None
+    return hour, minute, period
+
+
+def set_alarm(hour, minute):
+    key = f"{hour:02d}:{minute:02d}"
+    with alarm_lock:
+        alarms = sorted(set(load_alarms()) | {key})
+        ALARM_FILE.write_text(json.dumps(alarms))
+    return t(f"Alarm set for {clock_words(hour, minute)}.", f"{clock_words(hour, minute)} का अलार्म लगा दिया गया है।")
+
+
+def cancel_alarms():
+    with alarm_lock:
+        count = len(load_alarms())
+        ALARM_FILE.write_text("[]")
+    if not count:
+        return t("You have no alarms.", "कोई अलार्म नहीं लगा है।")
+    return t("Alarm cancelled." if count == 1 else f"Cancelled {count} alarms.",
+             "अलार्म हटा दिया गया है।" if count == 1 else f"{count} अलार्म हटा दिए गए हैं।")
+
+
+def list_alarms():
+    alarms = load_alarms()
+    if not alarms:
+        return t("You have no alarms.", "कोई अलार्म नहीं लगा है।")
+    said = [clock_words(*map(int, a.split(":"))) for a in alarms]
+    if len(said) == 1:
+        return t(f"You have an alarm at {said[0]}.", f"{said[0]} का अलार्म लगा है।")
+    return t(f"You have alarms at {', '.join(said[:-1])} and {said[-1]}.",
+             f"{len(said)} अलार्म लगे हैं: " + ", ".join(said) + "।")
+
+
+def alarm_help():
+    return t("Say something like: set an alarm for six thirty in the morning.",
+             "ऐसे बोलिए: सुबह साढ़े छह बजे का अलार्म लगाओ।")
+
+
+def ring_alarm(now):
+    wake_screen()
+    for _ in range(2):
+        for _ in range(4):
+            subprocess.run(["pw-play", BEEP], stderr=DEVNULL)
+        say(t(f"It's {clock_words(now.hour, now.minute)}. This is your alarm.",
+              f"{clock_words(now.hour, now.minute)} हो गए हैं। यह आपका अलार्म है।"))
+
+
+def alarm_loop():
+    """Rings each alarm once, at its minute, then removes it."""
+    while True:
+        try:
+            now = datetime.datetime.now()
+            key = now.strftime("%H:%M")
+            with alarm_lock:
+                alarms = load_alarms()
+                due = key in alarms
+                if due:
+                    ALARM_FILE.write_text(json.dumps([a for a in alarms if a != key]))
+            if due:
+                ring_alarm(now)
+        except Exception as error:       # this loop must keep running whatever happens
+            print("Alarm check failed:", error, flush=True)
+        time.sleep(5)
+
+
+# ---------- stopwatch ----------
+
+stopwatch_start = None
+
+
+def stopwatch(action):
+    global stopwatch_start
+    if action == "start":
+        stopwatch_start = time.time()
+        return t("Stopwatch started.", "स्टॉपवॉच शुरू हो गई है।")
+    if stopwatch_start is None:
+        return t("The stopwatch isn't running.", "स्टॉपवॉच नहीं चल रही।")
+    elapsed = speak_duration(max(1, round(time.time() - stopwatch_start)))
+    if action == "stop":
+        stopwatch_start = None
+        return t(f"Stopped at {elapsed}.", f"स्टॉपवॉच {elapsed} पर रोक दी गई।")
+    return t(f"{elapsed} so far.", f"अब तक {elapsed} हुए हैं।")
 
 
 # ---------- time, date, weather ----------
@@ -501,9 +869,11 @@ def time_text():
     return hindi.time_text(now) if HINDI else "It's " + now.strftime("%I:%M %p").lstrip("0")
 
 
-def date_text():
-    now = datetime.datetime.now()
-    return hindi.date_text(now) if HINDI else "Today is " + now.strftime("%A, %d %B %Y")
+def date_text(tomorrow=False):
+    day = datetime.datetime.now() + datetime.timedelta(days=1 if tomorrow else 0)
+    if HINDI:
+        return hindi.date_text(day, tomorrow)
+    return ("Tomorrow is " if tomorrow else "Today is ") + day.strftime("%A, %d %B %Y").replace(" 0", " ")
 
 
 def describe_weather(code):
@@ -566,16 +936,19 @@ def weather_loop():
         time.sleep(wait)
 
 
+def weather_age_note(w):
+    """A note saying the forecast is old, or "" when it is fresh."""
+    if not w or time.time() - w.get("updated", 0) <= WEATHER_STALE:
+        return ""
+    old = datetime.datetime.fromtimestamp(w.get("updated", 0))
+    return t(f" That's from {old.strftime('%d %B').lstrip('0')}, the last time I had internet.",
+             f" यह जानकारी {old.day} {hindi.MONTHS[old.month - 1]} की है, तब से इंटरनेट नहीं मिला।")
+
+
 def weather_text(tomorrow=False):
     w = get_state("weather")
-    old = None
-    if w and time.time() - w.get("updated", 0) > WEATHER_STALE:
-        old = datetime.datetime.fromtimestamp(w.get("updated", 0))
     if HINDI:
-        text = hindi.weather_text(w, CITY, tomorrow)
-        if old:
-            text += f" यह जानकारी {old.day} {hindi.MONTHS[old.month - 1]} की है, तब से इंटरनेट नहीं मिला।"
-        return text
+        return hindi.weather_text(w, CITY, tomorrow) + weather_age_note(w)
     if not w:
         return "I don't have the weather yet. I need internet once to get it."
     if tomorrow:
@@ -584,9 +957,32 @@ def weather_text(tomorrow=False):
     else:
         text = (f"It's {w['temp']} degrees and {w['text'].lower()} in {w['city']}. "
                 f"Today's range is {w['min']} to {w['max']} degrees.")
-    if old:
-        text += f" That's from {old.strftime('%d %B').lstrip('0')}, the last time I had internet."
-    return text
+    return text + weather_age_note(w)
+
+
+def weather_detail(kind, tomorrow=False):
+    """Sunrise and sunset, chance of rain, humidity or wind, from the last forecast."""
+    w = get_state("weather")
+    if not w:
+        return weather_text()
+    note = weather_age_note(w)
+    if kind == "sun" and w.get("sunrise") and w.get("sunset"):
+        rise, down = (datetime.datetime.fromisoformat(w[k]) for k in ("sunrise", "sunset"))
+        return t(f"Sunrise is at {clock_words(rise.hour, rise.minute)} and sunset at "
+                 f"{clock_words(down.hour, down.minute)}.",
+                 f"आज सूरज {clock_words(rise.hour, rise.minute)} पर निकलेगा और "
+                 f"{clock_words(down.hour, down.minute)} पर डूबेगा।") + note
+    if kind == "rain":
+        rain = (w.get("tomorrow") or {}).get("rain") if tomorrow else w.get("rain")
+        if rain is not None:
+            return t(f"There's a {rain} percent chance of rain {'tomorrow' if tomorrow else 'today'}.",
+                     f"{'कल' if tomorrow else 'आज'} बारिश की संभावना {rain} प्रतिशत है।") + note
+    if kind == "humidity" and w.get("humidity") is not None:
+        return t(f"The humidity is {w['humidity']} percent.", f"हवा में नमी {w['humidity']} प्रतिशत है।") + note
+    if kind == "wind" and w.get("wind") is not None:
+        return t(f"The wind is {w['wind']} kilometres per hour.",
+                 f"हवा {w['wind']} किलोमीटर प्रति घंटे की रफ़्तार से चल रही है।") + note
+    return weather_text(tomorrow)
 
 
 # ---------- bluetooth soundbar ----------
@@ -597,9 +993,14 @@ def soundbar_connected():
     return "Connected: yes" in info
 
 
+soundbar_wanted = True               # False after "disconnect the soundbar", until "connect"
+
+
 def connect_soundbar():
+    global soundbar_wanted
     if not config.SOUNDBAR_MAC:
         return t("No soundbar is set up yet.", "अभी कोई साउंडबार सेट नहीं है।")
+    soundbar_wanted = True
     subprocess.run(["bluetoothctl", "connect", config.SOUNDBAR_MAC],
                    stdout=DEVNULL, stderr=DEVNULL, timeout=30)
     if soundbar_connected():
@@ -607,10 +1008,22 @@ def connect_soundbar():
     return t("I couldn't reach the soundbar. Is it on?", "साउंडबार से कनेक्शन नहीं हो पा रहा। क्या वह चालू है?")
 
 
+def disconnect_soundbar():
+    global soundbar_wanted
+    if not config.SOUNDBAR_MAC:
+        return t("No soundbar is set up, so I'm already using the laptop speakers.",
+                 "कोई साउंडबार सेट नहीं है, आवाज़ लैपटॉप के स्पीकर से ही आ रही है।")
+    soundbar_wanted = False
+    subprocess.run(["bluetoothctl", "disconnect", config.SOUNDBAR_MAC],
+                   stdout=DEVNULL, stderr=DEVNULL, timeout=30)
+    return t("Soundbar disconnected. I'm using the laptop speakers now.",
+             "साउंडबार हटा दिया गया है। अब आवाज़ लैपटॉप के स्पीकर से आएगी।")
+
+
 def soundbar_loop():
     while True:
         try:
-            if not soundbar_connected():
+            if soundbar_wanted and not soundbar_connected():
                 connect_soundbar()
         except (OSError, subprocess.SubprocessError) as error:
             print("Soundbar check failed:", error, flush=True)
@@ -622,289 +1035,379 @@ def soundbar_loop():
 def internet_loop():
     while True:
         try:
-            socket.create_connection(("api.anthropic.com", 443), timeout=3).close()
+            socket.create_connection(("api.open-meteo.com", 443), timeout=3).close()
             set_state(online=True)
         except OSError:
             set_state(online=False)
         time.sleep(30)
 
 
-# ---------- actions shared by Claude and the offline commands ----------
+# ---------- laptop, network and fun ----------
+
+def screen_command(on):
+    if on:
+        wake_screen()
+        return t("The screen is on.", "स्क्रीन चालू है।")
+    threading.Thread(target=set_screen, args=(False,), daemon=True).start()
+    return t("Turning the screen off. Say Hey Magic to bring it back.",
+             "स्क्रीन बंद की जा रही है। वापस चालू करने के लिए हे मैजिक बोलिए।")
+
+
+def battery_text():
+    for battery in sorted(Path("/sys/class/power_supply").glob("BAT*")):
+        try:
+            level = int((battery / "capacity").read_text())
+            status = (battery / "status").read_text().strip()
+        except (OSError, ValueError):
+            continue
+        if status == "Full":
+            return t(f"The battery is full, at {level} percent.", f"बैटरी पूरी भरी है, {level} प्रतिशत।")
+        if status == "Charging":
+            return t(f"The battery is at {level} percent and charging.", f"बैटरी {level} प्रतिशत है और चार्ज हो रही है।")
+        if status == "Discharging":
+            return t(f"The battery is at {level} percent. The charger isn't plugged in.",
+                     f"बैटरी {level} प्रतिशत है। चार्जर नहीं लगा है।")
+        return t(f"The battery is at {level} percent.", f"बैटरी {level} प्रतिशत है।")
+    return t("I couldn't find a battery.", "बैटरी की जानकारी नहीं मिली।")
+
+
+def wifi_password():
+    try:
+        password = (DATA / "hotspot-password.txt").read_text().strip()
+    except OSError:
+        return t("I don't know the Wi-Fi password. It's set up by setup.sh.", "वाईफ़ाई का पासवर्ड नहीं मिला।")
+    spelled = " ".join(password)
+    return t(f"The Wi-Fi is called {config.HOTSPOT_NAME} and the password is {spelled}.",
+             f"वाईफ़ाई का नाम {config.HOTSPOT_NAME} है और पासवर्ड है: {spelled}")
+
+
+def internet_text():
+    if get_state("online"):
+        return t("Yes, the internet is connected.", "हां, इंटरनेट चल रहा है।")
+    return t("There's no internet right now. Plug in an iPhone with Personal Hotspot on to get it.",
+             "अभी इंटरनेट नहीं है। आईफ़ोन को यूएसबी से जोड़कर पर्सनल हॉटस्पॉट चालू कीजिए।")
+
+
+def coin():
+    heads = random.random() < 0.5
+    return t("Heads." if heads else "Tails.", "सिक्का उछाला: चित आया।" if heads else "सिक्का उछाला: पट आया।")
+
+
+def dice():
+    n = random.randint(1, 6)
+    return t(f"You rolled a {n}.", f"पासे पर {n} आया।")
+
+
+def random_number(low=1, high=100):
+    low, high = sorted((int(low), int(high)))
+    n = random.randint(low, high)
+    return t(f"Your number is {n}.", f"आपका नंबर है {n}।")
+
+
+def calculate(a, op, b):
+    if op == "divide" and b == 0:
+        return t("I can't divide by zero.", "शून्य से भाग नहीं हो सकता।")
+    result = {"plus": a + b, "minus": a - b, "times": a * b, "divide": a / b if b else 0,
+              "percent": a * b / 100}[op]
+    result = int(result) if abs(result - round(result)) < 1e-9 else round(result, 2)
+    return t(f"That's {result}.", f"जवाब है {result}।")
+
+
+def greet():
+    hour = datetime.datetime.now().hour
+    if HINDI:
+        return "नमस्ते!"
+    return "Good morning!" if 4 <= hour < 12 else "Good afternoon!" if hour < 17 else "Good evening!"
+
+
+def help_text():
+    return t("I work without internet. I can play, skip, go back, repeat or shuffle songs, change the volume, "
+             "keep your to-do list, set timers, alarms and reminders, run a stopwatch, tell the time, date "
+             "and weather, do sums, flip a coin and tell jokes. Try: play songs by Arijit Singh.",
+             "यह हब बिना इंटरनेट के काम करता है। गाने चलाना, बदलना, दोहराना, आवाज़ कम-ज़्यादा करना, लिस्ट, "
+             "टाइमर, अलार्म, रिमाइंडर, स्टॉपवॉच, समय, तारीख, मौसम, हिसाब और चुटकुले, सब हो जाता है। "
+             "बोलिए: अरिजीत सिंह के गाने चलाओ।")
+
+
+# ---------- running a command ----------
+
+last_spoken = ""
+
 
 def run_tool(name, args):
-    if name == "play_music":
-        return play_music(args.get("query", ""), args.get("mode", "song"))
-    if name == "music_control":
-        action = args.get("action", "")
-        return music_control("what" if action == "what_is_playing" else action)
-    if name == "change_volume":
-        return change_volume(args.get("direction", "up"))
-    if name == "add_todo":
-        return todo_add(args["item"])
-    if name == "remove_todo":
-        return todo_remove(args["item"])
-    if name == "clear_todo":
-        return todo_clear()
-    if name == "set_timer":
-        return start_timer(args["seconds"], args.get("label") or f"{args['seconds']} seconds")
-    if name == "connect_soundbar":
-        return connect_soundbar()
-    # offline-only intents
-    if name == "read_todo":
-        return todo_read()
-    if name == "weather":
-        return weather_text(args.get("tomorrow", False))
-    if name == "time":
-        return time_text()
-    if name == "date":
-        return date_text()
-    if name == "joke":
-        return random.choice(hindi.JOKES if HINDI else JOKES)
-    if name == "timer_help":
-        return timer_help()
-    if name == "help":
-        return t("I can play songs, read the weather, set timers, keep your to-do list, "
-                 "and tell the time. Try: play songs by Arijit Singh.",
-                 "आप मुझसे गाने चलवा सकते हैं, मौसम पूछ सकते हैं, टाइमर लगवा सकते हैं और लिस्ट बनवा सकते हैं। "
-                 "बोलिए: अरिजीत सिंह के गाने चलाओ।")
-    raise ValueError(f"Unknown tool {name}")
+    """Carry out one command. Both the Hindi and the English parser produce these."""
+    a = args
+    actions = {
+        "play_music": lambda: play_music(a.get("query", ""), a.get("mode", "song")),
+        "music_control": lambda: music_control(a.get("action", "")),
+        "seek_music": lambda: seek_music(a["seconds"]),
+        "song_count": song_count,
+        "change_volume": lambda: change_volume(a.get("direction", "up")),
+        "set_volume": lambda: set_volume(a["percent"]),
+        "mute": lambda: mute(a.get("on", True)),
+        "volume_level": volume_level,
+        "add_todo": lambda: todo_add(a["item"]),
+        "remove_todo": lambda: todo_remove(a["item"]),
+        "clear_todo": todo_clear,
+        "read_todo": todo_read,
+        "todo_count": todo_count,
+        "set_timer": lambda: start_timer(a["seconds"], a.get("label")),
+        "set_reminder": lambda: start_timer(a["seconds"], reminder=a["text"]),
+        "cancel_timer": cancel_timers,
+        "timer_left": timer_left,
+        "timer_help": timer_help,
+        "set_alarm": lambda: set_alarm(pick_hour(a["hour"], a.get("minute", 0), a.get("period")),
+                                       a.get("minute", 0)),
+        "cancel_alarm": cancel_alarms,
+        "list_alarms": list_alarms,
+        "alarm_help": alarm_help,
+        "stopwatch": lambda: stopwatch(a.get("action", "status")),
+        "time": time_text,
+        "date": lambda: date_text(a.get("tomorrow", False)),
+        "weather": lambda: weather_text(a.get("tomorrow", False)),
+        "weather_detail": lambda: weather_detail(a["kind"], a.get("tomorrow", False)),
+        "connect_soundbar": connect_soundbar,
+        "disconnect_soundbar": disconnect_soundbar,
+        "screen": lambda: screen_command(a.get("on", False)),
+        "battery": battery_text,
+        "wifi_password": wifi_password,
+        "internet": internet_text,
+        "joke": lambda: random.choice(hindi.JOKES if HINDI else JOKES),
+        "coin": coin,
+        "dice": dice,
+        "random_number": lambda: random_number(a.get("low", 1), a.get("high", 100)),
+        "calculate": lambda: calculate(a["a"], a["op"], a["b"]),
+        "greet": greet,
+        "thanks": lambda: t("You're welcome.", "आपका स्वागत है।"),
+        "cancel": lambda: t("Okay.", "ठीक है।"),
+        "repeat_reply": lambda: last_spoken or t("I haven't said anything yet.", "अभी तक कुछ नहीं कहा।"),
+        "help": help_text,
+    }
+    if name not in actions:
+        raise ValueError(f"Unknown command {name}")
+    return actions[name]()
 
 
-# ---------- offline mode: fixed commands ----------
+# ---------- English commands ----------
 
-def english_command(text):
-    """Return a reply for a fixed English command, or None if it isn't one."""
-    s = text.strip()
-    for prefix in ("please ", "can you ", "could you "):
-        if s.startswith(prefix):
-            s = s[len(prefix):]
+FILLERS = ("please ", "can you ", "could you ", "would you ", "will you ", "ok ", "okay ", "hey ",
+           "magic ", "now ", "just ", "i want to ", "i want you to ")
+MATHS = {"plus": "plus", "add": "plus", "minus": "minus", "times": "times", "multiplied by": "times",
+         "into": "times", "x": "times", "divided by": "divide", "over": "divide"}
+
+
+def english_parse(text):
+    """Return (command, args) for an English sentence, or None if it isn't one."""
+    s = " ".join(text.lower().replace("stop watch", "stopwatch").split())
+    stripped = True
+    while stripped:
+        stripped = False
+        for filler in FILLERS:
+            if s.startswith(filler):
+                s, stripped = s[len(filler):], True
+    s = re.sub(r" (please|for me)$", "", s)
     if not s:
         return None
+
+    def has(pattern):
+        return re.search(pattern, s)
+
+    # small talk
+    if re.fullmatch(r"(hi|hello|hey|namaste|good (morning|afternoon|evening|night))( there| magic)?", s):
+        return "greet", {}
+    if has(r"\b(thank you|thanks)\b"):
+        return "thanks", {}
+    if re.fullmatch(r"(never ?mind|nothing|cancel|forget it|no)", s):
+        return "cancel", {}
+    if has(r"\b(say (that|it) again|repeat (that|what you said)|what did you say|come again|pardon)\b"):
+        return "repeat_reply", {}
+
+    # stopwatch, alarms, reminders, timers (before "stop", which would stop the music)
+    if has(r"\bstopwatch\b"):
+        if has(r"\b(start|begin)\b"):
+            return "stopwatch", {"action": "start"}
+        if has(r"\b(stop|end|finish|pause)\b"):
+            return "stopwatch", {"action": "stop"}
+        return "stopwatch", {"action": "status"}
+    if has(r"\balarms?\b") or has(r"\bwake me\b"):
+        if has(r"\b(cancel|delete|remove|clear|turn off|switch off|stop)\b"):
+            return "cancel_alarm", {}
+        when = re.search(r"\b(?:for|at)\b (.+)$", s)
+        clock = parse_clock(when.group(1) if when else s)
+        if clock:
+            return "set_alarm", dict(zip(("hour", "minute", "period"), clock))
+        if has(r"\b(what|which|list|any|do i have|show)\b"):
+            return "list_alarms", {}
+        return "alarm_help", {}
+    match = re.match(r"^remind me (?:in|after) (.+?) (?:to|that|about) (.+)$", s)
+    if match and parse_duration(match.group(1)):
+        return "set_reminder", {"seconds": parse_duration(match.group(1)), "text": match.group(2)}
+    match = re.match(r"^remind me (?:to|that|about) (.+?) (?:in|after) (.+)$", s)
+    if match and parse_duration(match.group(2)):
+        return "set_reminder", {"seconds": parse_duration(match.group(2)), "text": match.group(1)}
+    if has(r"\btimers?\b"):
+        if has(r"\b(cancel|stop|delete|remove|clear|turn off)\b"):
+            return "cancel_timer", {}
+        if has(r"\b(how (much|long)|left|remaining)\b"):
+            return "timer_left", {}
+        seconds = parse_duration(s)
+        return ("set_timer", {"seconds": seconds}) if seconds else ("timer_help", {})
+    if has(r"\b(how much time is left|how long is left|time left)\b"):
+        return "timer_left", {}
+
+    # playing music
     if s == "play" or s.startswith("play "):
-        return parse_play(s[5:].strip())
-    if re.search(r"\blist\b", s) or s.startswith("remind me to "):
+        rest = s[5:].strip()
+        if has(r"\b(previous|last) (song|track|one)\b") or rest == "previous":
+            return "music_control", {"action": "previous"}
+        if has(r"\bnext (song|track|one)\b") or rest == "next":
+            return "music_control", {"action": "next"}
+        if re.fullmatch(r"(it |this |this song |the song |that )?(again|from the (start|beginning))", rest):
+            return "music_control", {"action": "restart"}
+        if re.fullmatch(r"(something|anything) else|(another|a different) (song|track)", rest):
+            return "music_control", {"action": "next"}
+        return parse_play(rest)
+    if has(r"\bshuffle\b|\bshuffling\b"):
+        if has(r"\b(off|stop|no|don't|disable)\b"):
+            return "music_control", {"action": "shuffle_off"}
+        if has(r"\b(songs|music)\b"):
+            return "play_music", {"query": "", "mode": "all"}
+        return "music_control", {"action": "shuffle_on"}
+
+    # to-do list
+    if has(r"\blist\b") or s.startswith("remind me to "):
         return parse_todo(s)
-    if "timer" in s:
-        return parse_timer(s)
-    if re.search(r"\b(weather|temperature|rain)\b", s):
-        return weather_text("tomorrow" in s)
-    if re.search(r"\b(volume|louder|quieter|softer|sound)\b", s) or re.search(r"\bturn (it )?(up|down)\b", s):
-        if re.search(r"\b(up|raise|increase|louder|higher|more)\b", s):
-            return change_volume("up")
-        if re.search(r"\b(down|lower|decrease|reduce|quieter|softer|less)\b", s):
-            return change_volume("down")
-    if re.search(r"\b(next|skip)\b", s) or re.search(r"\bchange\b.*\b(track|song|music)\b", s) \
-            or re.search(r"\b(another|different) (track|song)\b", s):
-        return music_control("next")
-    if "pause" in s:
-        return music_control("pause")
-    if "resume" in s or "continue" in s:
-        return music_control("resume")
-    if "stop" in s:
-        return music_control("stop")
-    if "what song" in s or "what's playing" in s or "what is playing" in s:
-        return music_control("what")
-    if "connect" in s and "sound" in s:
-        return connect_soundbar()
-    if re.search(r"\btime\b", s):
-        return time_text()
-    if re.search(r"\b(date|day)\b", s):
-        return date_text()
-    if "joke" in s:
-        return run_tool("joke", {})
-    if "what can you do" in s or "help" in s:
-        return run_tool("help", {})
+
+    # weather
+    tomorrow = "tomorrow" in s.split()
+    if has(r"\b(sunrise|sunset|sun ?(rise|set)|sun (come up|go down))\b") or has(r"\bwhen (does|will) the sun\b"):
+        return "weather_detail", {"kind": "sun"}
+    if has(r"\b(will it rain|is it going to rain|chance of rain|umbrella)\b"):
+        return "weather_detail", {"kind": "rain", "tomorrow": tomorrow}
+    if has(r"\bhumid(ity)?\b"):
+        return "weather_detail", {"kind": "humidity"}
+    if has(r"\b(wind|windy)\b"):
+        return "weather_detail", {"kind": "wind"}
+    if has(r"\b(weather|temperature|rain|forecast|hot|cold)\b"):
+        return "weather", {"tomorrow": tomorrow}
+
+    # laptop and network (before music: "turn off the screen" isn't "stop")
+    if has(r"\b(sound ?bar|speakers?)\b"):
+        if has(r"\bdisconnect\b|\blaptop speakers?\b"):
+            return "disconnect_soundbar", {}
+        if has(r"\b(connect|reconnect)\b"):
+            return "connect_soundbar", {}
+    if has(r"\b(screen|display)\b"):
+        if has(r"\b(off|sleep|black)\b"):
+            return "screen", {"on": False}
+        if has(r"\b(on|wake)\b"):
+            return "screen", {"on": True}
+    if has(r"\b(battery|charging|charge)\b"):
+        return "battery", {}
+    if has(r"\bpassword\b") or has(r"\b(wi ?fi|hotspot) (name|details)\b"):
+        return "wifi_password", {}
+    if has(r"\b(internet|online)\b"):
+        return "internet", {}
+
+    # volume
+    if has(r"\bun ?mute\b") or has(r"\b(sound|volume) back on\b"):
+        return "mute", {"on": False}
+    if has(r"\bmute\b") or has(r"\b(turn|switch) off the (sound|volume)\b"):
+        return "mute", {"on": True}
+    if has(r"\b(max(imum)?|full) volume\b|\bvolume (to )?(max(imum)?|full)\b"):
+        return "set_volume", {"percent": 100}
+    match = (re.search(r"\b(?:volume|sound)\b.*?\b(?:to|at)\b (.+?)(?: percent| per cent)?$", s)
+             or re.search(r"\bvolume (.+?)(?: percent| per cent)?$", s))
+    level = words_to_number(match.group(1), strict=True) if match else None
+    if level is not None and 0 <= level <= 100:
+        return "set_volume", {"percent": level * 10 if level <= 10 else level}   # "volume five" = 50%
+    if has(r"\b(what'?s|what is) the volume\b|\bhow loud\b|\b(volume level|current volume)\b"):
+        return "volume_level", {}
+    if has(r"\b(volume|louder|quieter|softer|sound)\b") or has(r"\bturn (it )?(up|down)\b"):
+        if has(r"\b(up|raise|increase|louder|higher|more)\b"):
+            return "change_volume", {"direction": "up"}
+        if has(r"\b(down|lower|decrease|reduce|quieter|softer|less)\b"):
+            return "change_volume", {"direction": "down"}
+
+    # music controls
+    if has(r"\b(seconds?|minutes?)\b") and has(r"\b(forward|ahead|back|backwards?|rewind)\b"):
+        seconds = parse_duration(s) or 30
+        return "seek_music", {"seconds": -seconds if has(r"\b(back|backwards?|rewind)\b") else seconds}
+    if re.fullmatch(r"(fast forward|skip ahead|go forward|forward)", s):
+        return "seek_music", {"seconds": 30}
+    if re.fullmatch(r"(rewind|rewind a bit|go back a bit|back a bit)", s):
+        return "seek_music", {"seconds": -30}
+    if has(r"\b(previous|last) (song|track|one)\b") or re.fullmatch(r"(go back|back|previous)", s):
+        return "music_control", {"action": "previous"}
+    if has(r"\b(restart|start (it )?over|from the (start|beginning)|play (it|this|that) again)\b"):
+        return "music_control", {"action": "restart"}
+    if has(r"\b(repeat|loop)\b"):
+        if has(r"\b(off|stop|no|don't|disable)\b"):
+            return "music_control", {"action": "repeat_off"}
+        return "music_control", {"action": "repeat_on"}
+    if has(r"\bwho (sings|is singing|sang|is this)\b|\b(which|what) (artist|singer)\b|\bwhose song\b"
+           r"|\bwho is the (artist|singer)\b"):
+        return "music_control", {"action": "who"}
+    if has(r"\bhow many songs\b"):
+        return "song_count", {}
+    if has(r"\b(next|skip)\b") or has(r"\bchange\b.*\b(track|song|music)\b") \
+            or has(r"\b(another|different) (track|song)\b"):
+        return "music_control", {"action": "next"}
+    if has(r"\bpause\b"):
+        return "music_control", {"action": "pause"}
+    if has(r"\b(resume|continue|unpause)\b"):
+        return "music_control", {"action": "resume"}
+    if has(r"\bstop\b"):
+        return "music_control", {"action": "stop"}
+    if has(r"\bwhat song\b|\bwhat'?s playing\b|\bwhat is playing\b|\bwhich song\b"):
+        return "music_control", {"action": "what"}
+
+    # fun and sums
+    if has(r"\b(flip|toss) a coin\b|\bheads or tails\b|\bcoin\b"):
+        return "coin", {}
+    if has(r"\broll (a |the )?(dice|die)\b|\bdice\b"):
+        return "dice", {}
+    match = re.search(r"\b(?:random number|pick a number|choose a number)\b(?: between (.+?) and (.+))?$", s)
+    if match:
+        low = words_to_number(match.group(1) or "", strict=True)
+        high = words_to_number(match.group(2) or "", strict=True)
+        return "random_number", {"low": low or 1, "high": high or 100} if low is not None and high else {}
+    if has(r"\bjoke\b|\bmake me laugh\b"):
+        return "joke", {}
+    sums = re.sub(r"^(what is|what's|whats|how much is|calculate|tell me) ", "", s).rstrip("?")
+    match = re.fullmatch(r"(.+?) percent of (.+)", sums)
+    if match:
+        a, b = (words_to_number(g, strict=True) for g in match.groups())
+        if a is not None and b is not None:
+            return "calculate", {"a": a, "op": "percent", "b": b}
+    match = re.fullmatch(r"(.+?) (plus|add|minus|times|multiplied by|into|x|divided by|over) (.+)", sums)
+    if match:
+        a, b = words_to_number(match.group(1), strict=True), words_to_number(match.group(3), strict=True)
+        if a is not None and b is not None:
+            return "calculate", {"a": a, "op": MATHS[match.group(2)], "b": b}
+
+    # time and date
+    if has(r"\btime\b") and not tomorrow:
+        return "time", {}
+    if has(r"\b(date|day|today)\b"):
+        return "date", {"tomorrow": tomorrow}
+    if has(r"\b(what can you do|help|commands)\b"):
+        return "help", {}
     return None
 
 
-def offline_answer(heard):
-    """Try the Hindi commands, then the English ones."""
-    intent = hindi.parse(heard.get("hi", ""))
-    if intent:
-        return run_tool(*intent)
-    reply = english_command(heard.get("en", ""))
-    if reply:
-        return reply
-    return t("Sorry, I don't know that one offline.", "माफ़ कीजिए, बिना इंटरनेट के यह नहीं हो पाएगा।")
-
-
-# ---------- online mode: Claude Haiku 5.5 ----------
-
-claude = anthropic.Anthropic(timeout=30.0, max_retries=1) if (
-    config.USE_CLAUDE and os.environ.get("ANTHROPIC_API_KEY")) else None
-convo = []
-convo_last = 0.0
-container_id = None
-claude_tools_ran = False
-
-SYSTEM_PROMPT = (
-    f"You are Hall Hub, a voice assistant running on a laptop in the hall of a home in "
-    f"{config.CITY}, India. People speak to you in English, Hindi or a mix; your reply is "
-    "spoken aloud by a text-to-speech voice and shown on a small screen. Keep every reply "
-    "short: one or two sentences, under 40 words, with no lists, markdown, emoji or links. "
-    "Use the tools to control music, the to-do list, timers, volume and the Bluetooth "
-    "soundbar, then confirm briefly what happened. Each request is heard by two speech "
-    "recognizers at once, one for English and one for Hindi; usually only one of them makes "
-    "sense, and both can contain mistakes, especially in song titles and Indian names. Work "
-    "out the most likely meaning rather than asking. Song files are named in Latin letters, "
-    "so search for songs using Latin spelling (for example 'tum hi ho', 'arijit singh'), and "
-    "when a search finds nothing, try once more with a corrected spelling. Each message "
-    "begins with live context (time, weather, to-do list, what is playing); use it to answer "
-    "questions about those. Use web search only for questions that need current "
-    "information, such as news, scores or prices."
-) + (
-    " Always reply in simple, everyday spoken Hindi written in Devanagari script, the way "
-    "people talk at home; common English words such as music, timer or list are fine, but "
-    "write them in Devanagari too (म्यूज़िक, टाइमर, लिस्ट). Write song titles and names in "
-    "Devanagari as well, and write numbers as digits. Never use Latin letters in a reply. "
-    "Prefer phrasing that doesn't mark the speaker's gender, such as 'गाना चल रहा है'."
-    if HINDI else ""
-)
-
-CLIENT_TOOLS = [
-    {"name": "play_music",
-     "description": "Play songs from the home music library (files on this laptop, named in "
-                    "Latin letters). mode 'song' plays the best match for a title, 'artist' plays "
-                    "every song matching an artist, film or album name, 'all' shuffles everything.",
-     "input_schema": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "Song title, artist, film or album in Latin letters; empty for 'all'."},
-         "mode": {"type": "string", "enum": ["song", "artist", "all"]}},
-         "required": ["query", "mode"]}},
-    {"name": "music_control",
-     "description": "Control the music that is playing.",
-     "input_schema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["pause", "resume", "next", "stop", "what_is_playing"]}},
-         "required": ["action"]}},
-    {"name": "change_volume",
-     "description": "Turn the speaker volume up or down by one step.",
-     "input_schema": {"type": "object", "properties": {
-         "direction": {"type": "string", "enum": ["up", "down"]}},
-         "required": ["direction"]}},
-    {"name": "add_todo",
-     "description": "Add one item to the household to-do list shown on the screen. "
-                    "Write the item in the language the user used.",
-     "input_schema": {"type": "object", "properties": {
-         "item": {"type": "string", "description": "Short item text, e.g. 'दूध लाना' or 'buy milk'."}},
-         "required": ["item"]}},
-    {"name": "remove_todo",
-     "description": "Remove one item (closest match) from the to-do list.",
-     "input_schema": {"type": "object", "properties": {"item": {"type": "string"}},
-                      "required": ["item"]}},
-    {"name": "clear_todo",
-     "description": "Remove every item from the to-do list.",
-     "input_schema": {"type": "object", "properties": {}}},
-    {"name": "set_timer",
-     "description": "Start a countdown timer that beeps and announces when done.",
-     "input_schema": {"type": "object", "properties": {
-         "seconds": {"type": "integer", "description": "Length of the timer in seconds."},
-         "label": {"type": "string", "description": "How to announce it, e.g. '10 मिनट' or 'चावल'."}},
-         "required": ["seconds", "label"]}},
-    {"name": "connect_soundbar",
-     "description": "Reconnect the Bluetooth soundbar.",
-     "input_schema": {"type": "object", "properties": {}}},
-]
-
-
-def claude_tools():
-    tools = list(CLIENT_TOOLS)
-    if config.WEB_SEARCH:
-        tools.append({"type": "web_search_20260318", "name": "web_search", "max_uses": 2,
-                      "user_location": {"type": "approximate", "city": config.CITY,
-                                        "country": "IN", "timezone": "Asia/Kolkata"}})
-    return tools
-
-
-def live_context():
-    now = datetime.datetime.now()
-    todo = load_todo()
-    return "\n".join([
-        f"[Live context] {now.strftime('%A, %d %B %Y, %I:%M %p')}",
-        f"Weather: {weather_text()} {weather_text(tomorrow=True)}",
-        "To-do list: " + ("; ".join(todo) if todo else "empty"),
-        "Now playing: " + (now_playing() or "nothing"),
-    ])
-
-
-def describe_heard(heard):
-    lines = []
-    if "en" in heard:
-        lines.append(f'English recognizer heard: "{heard["en"]}"')
-    if "hi" in heard:
-        lines.append(f'Hindi recognizer heard: "{heard["hi"]}"')
-    return "\n".join(lines)
-
-
-def ask_claude(heard):
-    """One spoken request -> Claude (with tools) -> reply text."""
-    global convo, convo_last, container_id, claude_tools_ran
-    claude_tools_ran = False
-    if time.time() - convo_last > 300 or len(convo) > 30:   # start fresh after 5 quiet minutes
-        convo, container_id = [], None
-    convo_last = time.time()
-    convo.append({"role": "user", "content": f"{live_context()}\n\n{describe_heard(heard)}"})
-    try:
-        for _ in range(8):
-            extra = {"container": container_id} if container_id else {}
-            response = claude.messages.create(
-                model=config.CLAUDE_MODEL,
-                max_tokens=2048,
-                system=SYSTEM_PROMPT,
-                tools=claude_tools(),
-                output_config={"effort": "low"},
-                messages=convo,
-                **extra,
-            )
-            convo.append({"role": "assistant", "content": response.content})
-            if getattr(response, "container", None):
-                container_id = response.container.id
-            if response.stop_reason == "pause_turn":
-                continue
-            if response.stop_reason != "tool_use":
-                break
-            results = []
-            for block in response.content:
-                if block.type != "tool_use":
-                    continue
-                claude_tools_ran = True
-                try:
-                    results.append({"type": "tool_result", "tool_use_id": block.id,
-                                    "content": run_tool(block.name, block.input)})
-                except Exception as error:  # report any tool failure back to Claude
-                    results.append({"type": "tool_result", "tool_use_id": block.id,
-                                    "content": f"Error: {error}", "is_error": True})
-            convo.append({"role": "user", "content": results})
-        else:
-            raise RuntimeError("Claude took too many steps")
-    except Exception:
-        convo, container_id = [], None
-        raise
-    if response.stop_reason == "refusal":
-        convo, container_id = [], None
-        return t("Sorry, I can't help with that one.", "माफ़ कीजिए, इसमें मदद नहीं हो पाएगी।")
-    reply = " ".join(b.text for b in response.content if b.type == "text").strip()
-    return reply or t("Done.", "हो गया।")
-
-
 def answer(heard):
-    """Use Claude when online, the fixed commands otherwise (or if Claude fails)."""
-    if claude and get_state("online"):
-        set_state(status="Thinking…")
-        try:
-            return ask_claude(heard)
-        except anthropic.AuthenticationError:
-            print("Claude: the API key was rejected. Using fixed commands.", flush=True)
-        except anthropic.RateLimitError:
-            print("Claude: rate limited. Using fixed commands.", flush=True)
-        except anthropic.APIStatusError as error:
-            print(f"Claude: API error {error.status_code}. Using fixed commands.", flush=True)
-        except anthropic.APIConnectionError:
-            print("Claude: connection failed. Using fixed commands.", flush=True)
-            set_state(online=False)
-        except RuntimeError as error:
-            print(f"Claude: {error}", flush=True)
-        if claude_tools_ran:   # don't repeat an action that already happened
-            return t("I did part of that, but lost the connection.", "आधा काम हुआ, पर इंटरनेट कट गया।")
-    return offline_answer(heard)
+    """Try the Hindi commands, then the English ones."""
+    command = hindi.parse(heard.get("hi", "")) or english_parse(heard.get("en", ""))
+    if not command:
+        return t("Sorry, I don't know that one. Say Hey Magic, what can you do, to hear the commands.",
+                 "माफ़ कीजिए, यह मुझे नहीं आता। सुनने के लिए बोलिए: तुम क्या कर सकते हो।")
+    print("Command:", command, flush=True)
+    try:
+        return run_tool(*command)
+    except Exception as error:           # a failed command must not stop the hub listening
+        print("Command failed:", command, repr(error), flush=True)
+        return t("Sorry, something went wrong with that.", "माफ़ कीजिए, कुछ गड़बड़ हो गई।")
 
 
 # ---------- listening ----------
@@ -1045,7 +1548,6 @@ def api_state():
     snapshot["song"] = info
     snapshot["now_playing"] = now_playing()
     snapshot["paused"] = bool(snapshot["now_playing"]) and not music_is_playing()
-    snapshot["mode"] = "claude" if (claude and snapshot["online"]) else "offline"
     snapshot["gallery"] = gallery_settings()
     return jsonify(snapshot)
 
@@ -1130,8 +1632,7 @@ def main():
         threading.Thread(target=soundbar_loop, daemon=True).start()
     if config.SCREEN_OFF_MINUTES:
         threading.Thread(target=screen_loop, daemon=True).start()
-    if config.USE_CLAUDE and not claude:
-        print("No ANTHROPIC_API_KEY set: using fixed commands only.", flush=True)
+    threading.Thread(target=alarm_loop, daemon=True).start()
     subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"], stderr=DEVNULL)
     subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", "1.0"], stderr=DEVNULL)
 

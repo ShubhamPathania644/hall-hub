@@ -22,7 +22,7 @@ sudo apt install -y wlopm || echo "wlopm isn't available: screen sleep will dim 
 echo "== Installing Python packages =="
 python3 -m venv "$DIR/venv"
 "$DIR/venv/bin/pip" install --upgrade pip
-"$DIR/venv/bin/pip" install anthropic flask vosk sounddevice numpy piper-tts onnxruntime mutagen \
+"$DIR/venv/bin/pip" install flask vosk sounddevice numpy piper-tts onnxruntime mutagen \
   tqdm scipy scikit-learn requests
 # openwakeword asks for tflite-runtime, which has no build for this Python; it runs on onnx instead
 "$DIR/venv/bin/pip" install --no-deps openwakeword
@@ -153,11 +153,6 @@ fi
 sudo systemctl enable smbd
 sudo systemctl restart smbd
 
-echo "== Claude API key file =="
-ENV_FILE="$DIR/data/anthropic.env"
-[ -f "$ENV_FILE" ] || echo "ANTHROPIC_API_KEY=" > "$ENV_FILE"
-chmod 600 "$ENV_FILE"
-
 echo "== Starting the hub automatically =="
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/hall-hub.service" <<EOF
@@ -168,7 +163,6 @@ After=pipewire.service wireplumber.service
 [Service]
 WorkingDirectory=$DIR
 Environment=PATH=$DIR/venv/bin:/usr/local/bin:/usr/bin:/bin
-EnvironmentFile=-$DIR/data/anthropic.env
 ExecStart=$DIR/venv/bin/python $DIR/hub.py
 Restart=always
 RestartSec=5
@@ -209,4 +203,4 @@ echo "  Dashboard:      http://$(hostname).local:8000"
 echo "  Camera:         http://$(hostname).local:8081    user: hall   password: $(cat "$CAM_PASS_FILE")"
 echo "  Files:          smb://$(hostname).local    user: $USER   password: the file sharing one you chose"
 echo "Write these down. The hotspot and camera passwords are also saved in $DIR/data/"
-echo "Next: add your Claude API key and pair your soundbar (see README.md), then run: sudo reboot"
+echo "Next: pair your soundbar (see README.md), then run: sudo reboot"

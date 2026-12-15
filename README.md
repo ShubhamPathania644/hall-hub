@@ -78,7 +78,7 @@ With the iPhone hotspot still on, type on the laptop:
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone https://github.com/ShubhamPathania644/hall-hub.git ~/hall-hub
+git clone https://github.com/TheShubhamPathania/hall-hub.git ~/hall-hub
 bash ~/hall-hub/setup.sh
 ```
 
